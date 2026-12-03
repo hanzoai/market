@@ -412,7 +412,9 @@ function Shown({ d }: { d: Detail }) {
         says="Every Hanzo agent, persona, Kai capability, skill, MCP server, and template is open-source or monetizable. Fork or improve it on GitHub, train new capabilities in Hanzo Platform, or publish your own on Hanzo Market and get paid automatically over x402 whenever people or agents use your work."
       >
         <XStack gap="$2" flexWrap="wrap">
-          <Go to="/sell">Publish & earn on Hanzo Market</Go>
+          <Go to="/sell">Publish &amp; earn on Hanzo Market</Go>
+          <Go to="/partners">Become a Partner</Go>
+          <Go to="/contact">Contact Us</Go>
           <Go to="https://platform.hanzo.ai/capabilities/corrections">Train a Kai capability</Go>
           <Go to="https://github.com/hanzoai">Contribute on GitHub</Go>
           <Go to="https://docs.hanzo.ai/docs/marketplace">Creator payout docs</Go>

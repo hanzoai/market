@@ -8,7 +8,7 @@
 
 import { hashMessage } from 'viem'
 
-import { blob, Refusal, request, text } from '~/lib/http'
+import { blob, notServed, Refusal, request, text } from '~/lib/http'
 import { held, inflight } from '~/lib/job'
 import { dollars } from '~/lib/money'
 import { digest, nonce, payment, rail, terms, vet, type Authorization } from '~/lib/x402'
@@ -567,12 +567,61 @@ export interface McpListing {
   featured: boolean
   official: boolean
   logo?: string
+  category?: string
+  collections?: string[]
+  sections?: string[]
+  plan?: string
 }
 
 export const mcpCatalog = (q: { q?: string; limit?: number; offset?: number }) =>
   request<{ catalog: McpListing[]; total: number }>({ path: '/v1/tool/catalog', query: q })
 
 export const mcpListing = (id: string) => request<McpListing>({ path: `/v1/tool/catalog/${encodeURIComponent(id)}` })
+
+// ── connected OAuth/credential providers ─────────────────────────────────────
+
+export interface ProviderSummary {
+  id: string
+  name: string
+  description: string
+  category: string
+  kind?: string
+  available?: boolean
+  connected?: boolean
+  runnable?: boolean
+}
+
+/** GET /v1/provider — org OAuth and credential connectors. */
+export const providers = () => request<{ providers: ProviderSummary[] }>({ path: '/v1/provider' })
+
+/** Submit a public intake form (partner application or contact inquiry) via Hanzo Cloud Forms (/v1/form/public/:id/responses). */
+export async function submitPublicForm(
+  formId: string,
+  answers: { field: string; text: string }[],
+  hidden: Record<string, string>,
+): Promise<{ ok: boolean }> {
+  const token = 'mkt_' + String(Date.now()).replace(/[^A-Za-z0-9]/g, '').slice(0, 24)
+  try {
+    await request<unknown>({
+      method: 'POST',
+      path: `/v1/form/public/${encodeURIComponent(formId)}/responses`,
+      body: { token, answers, hidden },
+      anonymous: true,
+    })
+    return { ok: true }
+  } catch (err) {
+    if (formId !== 'hanzo.contact-sales' && notServed(err instanceof Refusal ? err.status : null)) {
+      await request<unknown>({
+        method: 'POST',
+        path: '/v1/form/public/hanzo.contact-sales/responses',
+        body: { token, answers, hidden },
+        anonymous: true,
+      })
+      return { ok: true }
+    }
+    throw err
+  }
+}
 
 // ── what a seller can list ───────────────────────────────────────────────────
 

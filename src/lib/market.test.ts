@@ -457,5 +457,41 @@ describe('market contract', () => {
       expect(calls).toHaveLength(2)
     })
 
+    it('reads org providers and submits partner/contact intake forms with fallback', async () => {
+      const jsonRes = (v: unknown, status = 200) =>
+        new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json' } })
+      const steps = [
+        () => jsonRes({ providers: [{ id: 'slack', name: 'Slack', description: 'Workspace', category: 'Communication', connected: true }] }),
+        () => jsonRes({ id: 'resp_1' }),
+        () => jsonRes({ status: 404, detail: 'form not found' }, 404),
+        () => jsonRes({ id: 'resp_2' }),
+        () => jsonRes({ status: 400, detail: 'bad payload' }, 400),
+      ]
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (u: string, init: RequestInit) => {
+          calls.push({ method: init.method ?? 'GET', url: new URL(u), body: init.body ? JSON.parse(init.body as string) : undefined, auth: null })
+          return steps[calls.length - 1]()
+        }),
+      )
+      await expect(m.providers()).resolves.toMatchObject({ providers: [{ id: 'slack', connected: true }] })
+      await expect(
+        m.submitPublicForm('hanzo.contact-sales', [{ field: 'email', text: 'a@b.c' }], { program: 'market-contact' }),
+      ).resolves.toEqual({ ok: true })
+      await expect(
+        m.submitPublicForm('hanzo.partner-apply', [{ field: 'app_name', text: 'Acme' }], { program: 'marketplace-partner' }),
+      ).resolves.toEqual({ ok: true })
+      await expect(
+        m.submitPublicForm('hanzo.partner-apply', [{ field: 'app_name', text: 'Bad' }], {}),
+      ).rejects.toMatchObject({ status: 400 })
+      expect(calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual([
+        'GET /v1/provider',
+        'POST /v1/form/public/hanzo.contact-sales/responses',
+        'POST /v1/form/public/hanzo.partner-apply/responses',
+        'POST /v1/form/public/hanzo.contact-sales/responses',
+        'POST /v1/form/public/hanzo.partner-apply/responses',
+      ])
+    })
+
   })
 })

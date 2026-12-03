@@ -151,8 +151,49 @@ describe('catalog', () => {
     expect(findDefaultListing('jailbreak-400')?.kind).toBe('capability')
 
     const mergedMcp = mergeMcpCatalog([mcp], '')
-    expect(mergedMcp.total).toBeGreaterThan(20)
+    expect(mergedMcp.total).toBeGreaterThanOrEqual(45)
     expect(mergeMcpCatalog([], 'slack').total).toBeGreaterThanOrEqual(1)
     expect(findDefaultMcp('hanzo-mcp')?.official).toBe(true)
+
+    for (const expected of [
+      'Claude',
+      'Adobe',
+      'Muse',
+      'Gamma',
+      'Perplexity Computer',
+      'MAIA',
+      'GitHub',
+      'Replit',
+      'Datadog',
+      'Linear',
+      'Figma',
+      'Zapier',
+      'Polly',
+      'Canva',
+      'Devin',
+      'Coco',
+      '1Password',
+      'Jira Integration+',
+      'Docusign',
+      'Donut',
+      'Culture Amp',
+      'Loom',
+      'iPoll',
+      'Asana',
+      'Google Calendar',
+      'Google Drive',
+      'Zoom',
+      'Outlook Calendar',
+      'OneDrive and SharePoint',
+      'Microsoft Teams Calls',
+      'Amazon Q Developer',
+      'Slack for Gmail',
+      'Slack for Outlook',
+      'Chatlio',
+      'Otter.ai',
+      'Superhuman Docs',
+    ]) {
+      expect(mergeMcpCatalog([], expected).total).toBeGreaterThanOrEqual(1)
+    }
   })
 })

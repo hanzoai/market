@@ -140,6 +140,8 @@ export function mcpDetail(m: McpListing): Detail {
     body: m.description,
     facts: [
       ['Vendor', m.vendor],
+      ...(m.category ? ([['Category', m.category]] as [string, string][]) : []),
+      ...(m.plan ? ([['Plan', m.plan]] as [string, string][]) : []),
       ['Version', m.version],
       ['Transports', m.transports.join(', ') || '—'],
       ...(m.official ? ([['Official', 'Yes']] as [string, string][]) : []),

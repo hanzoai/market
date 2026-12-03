@@ -6,6 +6,7 @@ import { useState } from 'react'
 import { Box, Text, XStack, YStack } from '@hanzo/ui'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 
+import { ALL_CATEGORIES, CURATED_COLLECTIONS, listingsForCategory, listingsForCollection, POPULAR_CATEGORIES } from '~/lib/collections'
 import { cards, fromApp, fromListing, fromMcp, fromPersona, fromSkill, fromTemplate, held, LABEL, matches, PATH, shown, tally, wanted, type Item, type Shelf, type Source } from '~/lib/catalog'
 import { unbuilt, unsigned, why } from '~/lib/http'
 import { apps, KINDS, mcpCatalog, shop, skills, type Kind, type Shop } from '~/lib/market'
@@ -161,9 +162,47 @@ export function Browse({ kind }: { kind?: Kind }) {
             </Act>
           ))}
         </XStack>
+        <XStack gap="$2" flexWrap="wrap" justify="center" role="navigation" aria-label="Marketplace shortcuts">
+          <Go to="/agents" loud>
+            Explore Agents
+          </Go>
+          <Go to="/collections">Collections</Go>
+          <Go to="/collections/agent-exchange">AgentExchange</Go>
+          <Go to="/manage">Manage</Go>
+          <Go to="/build">Build</Go>
+          <Go to="/partners">Become a Partner</Go>
+          <Go to="/contact">Contact Us</Go>
+        </XStack>
       </YStack>
 
       <Column gap="$4" py="$0">
+        {!q && (!type || type === 'mcp' || type === 'app') ? (
+          <Panel gap="$3">
+            <XStack justify="space-between" items="center" flexWrap="wrap" gap="$2">
+              <Text fontSize="$3" fontWeight="600" color="$ink">
+                Collections &amp; Popular Categories
+              </Text>
+              <Go to="/collections">See all collections &amp; shelves</Go>
+            </XStack>
+            <XStack gap="$2" flexWrap="wrap">
+              {CURATED_COLLECTIONS.map((c) => (
+                <Act key={c.slug} onPress={() => go(`/collections/${encodeURIComponent(c.slug)}`)}>
+                  {c.title} ({listingsForCollection(c.slug).length})
+                </Act>
+              ))}
+              {POPULAR_CATEGORIES.map((c) => (
+                <Act key={c.slug} onPress={() => go(`/categories/${encodeURIComponent(c.slug)}`)}>
+                  {c.title} ({listingsForCategory(c.slug).length})
+                </Act>
+              ))}
+              {ALL_CATEGORIES.slice(POPULAR_CATEGORIES.length).map((c) => (
+                <Act key={c.slug} onPress={() => go(`/categories/${encodeURIComponent(c.slug)}`)}>
+                  {c.title} ({listingsForCategory(c.slug).length})
+                </Act>
+              ))}
+            </XStack>
+          </Panel>
+        ) : null}
         {found.failed ? <Failed what="search the marketplace" why={found.failed} /> : null}
         {found.it?.notes.map((n) => (
           <XStack key={n.source} items="center" gap="$3" flexWrap="wrap" data-note={n.source}>
@@ -206,6 +245,8 @@ export function Browse({ kind }: { kind?: Kind }) {
               <Go to="/sell" loud>
                 Publish & get paid
               </Go>
+              <Go to="/partners">Become a Partner</Go>
+              <Go to="/contact">Contact Us</Go>
               <Go to="https://github.com/hanzoai/personas">Personas OSS</Go>
               <Go to="https://github.com/hanzoai/agents">Agents OSS</Go>
               <Go to="https://github.com/hanzoai/mcp">MCP & Connectors OSS</Go>

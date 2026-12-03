@@ -2,7 +2,9 @@ import { createBrowserRouter } from 'react-router'
 
 import { Callback } from '~/callback'
 import { Browse } from '~/pages/browse'
+import { BuildPage } from '~/pages/build'
 import { Checkout } from '~/pages/checkout'
+import { CategoryPage, CollectionsPage } from '~/pages/collections'
 import { Earnings } from '~/pages/earnings'
 import { Experts } from '~/pages/experts'
 import { AppPage, ListingPage, McpPage, PersonaPage, SkillPage, TemplatePage } from '~/pages/item'
@@ -10,7 +12,9 @@ import { JobPage, Jobs } from '~/pages/jobs'
 import { Join } from '~/pages/join'
 import { Login } from '~/login'
 import { ListingForm, Listings } from '~/pages/listings'
+import { ManagePage } from '~/pages/manage'
 import { Missing } from '~/pages/missing'
+import { BecomePartnerPage, ContactUsPage } from '~/pages/partner'
 import { Setup } from '~/pages/setup'
 import { Root } from '~/root'
 
@@ -30,6 +34,13 @@ export const routes = [
       { path: '/mcp', element: <Browse kind="mcp" /> },
       { path: '/tools', element: <Browse kind="tool" /> },
       { path: '/templates', element: <Browse kind="template" /> },
+      { path: '/collections', element: <CollectionsPage /> },
+      { path: '/collections/:slug', element: <CollectionsPage /> },
+      { path: '/categories/:slug', element: <CategoryPage /> },
+      { path: '/manage', element: <ManagePage /> },
+      { path: '/build', element: <BuildPage /> },
+      { path: '/partners', element: <BecomePartnerPage /> },
+      { path: '/contact', element: <ContactUsPage /> },
       { path: '/auth/callback', element: <Callback /> },
       { path: '/login', element: <Login /> },
       { path: '/signup', element: <Login mode="signup" /> },

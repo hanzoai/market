@@ -12,14 +12,35 @@ import { useSession } from '~/session'
 export const BAR = 60
 
 const NAV: HanzoNav[] = [
-  { id: 'agents', label: 'Agents', href: '/agents', glyph: 'bot', hint: 'Hire or run an agent' },
-  { id: 'experts', label: 'Experts', href: '/experts', glyph: 'users', hint: 'Book a person for a job' },
-  { id: 'personas', label: 'Personas', href: '/personas', glyph: 'user', hint: '1,042 open-source personas' },
+  { id: 'agents', label: 'Agents', href: '/agents', glyph: 'bot', hint: 'Explore agents, experts & personas' },
+  {
+    id: 'collections',
+    label: 'Collections',
+    href: '/collections',
+    glyph: 'layers',
+    items: [
+      { id: 'collections-all', label: 'All Collections & Categories', href: '/collections', glyph: 'layers', hint: 'Featured apps, Code Apps, Daily Tools & more' },
+      { id: 'collections-workflow', label: 'Workflow automation', href: '/collections/workflow-automation', glyph: 'spark', hint: 'Triggers, issues, docs & agreements' },
+      { id: 'collections-o365', label: 'Office 365', href: '/collections/office-365', glyph: 'blocks', hint: 'Outlook, OneDrive, SharePoint & Teams' },
+      { id: 'collections-gws', label: 'Google Workspace', href: '/collections/google-workspace', glyph: 'blocks', hint: 'Calendar, Drive & Gmail' },
+      { id: 'collections-exchange', label: 'AgentExchange', href: '/collections/agent-exchange', glyph: 'bot', hint: 'Autonomous agents & AI assistants' },
+    ],
+  },
   { id: 'apps', label: 'Apps', href: '/apps', glyph: 'blocks', hint: 'Apps built on Hanzo' },
+  { id: 'mcp', label: 'MCP servers', href: '/mcp', glyph: 'plug', hint: 'MCP registry and workspace connectors' },
   { id: 'skills', label: 'Skills', href: '/skills', glyph: 'spark', hint: 'Skills an agent can load' },
-  { id: 'mcp', label: 'MCP servers', href: '/mcp', glyph: 'plug', hint: 'MCP servers and connectors' },
-  { id: 'tools', label: 'Tools', href: '/tools', glyph: 'terminal', hint: 'Platform tools over x402' },
-  { id: 'templates', label: 'Templates', href: '/templates', glyph: 'layers', hint: 'Open-source starter templates' },
+  {
+    id: 'build',
+    label: 'Build & Partner',
+    href: '/build',
+    glyph: 'terminal',
+    items: [
+      { id: 'build-home', label: 'Build', href: '/build', glyph: 'terminal', hint: 'Build MCP servers, bots & skills' },
+      { id: 'manage-apps', label: 'Manage', href: '/manage', glyph: 'package', hint: 'Installed MCPs & connected workspace apps' },
+      { id: 'become-partner', label: 'Become a Partner', href: '/partners', glyph: 'users', hint: 'Submit an app or connector integration' },
+      { id: 'contact-us', label: 'Contact Us', href: '/contact', glyph: 'user', hint: 'Partner engineering, sales & support' },
+    ],
+  },
   {
     id: 'sell',
     label: 'Sell',
@@ -44,7 +65,10 @@ export const SURFACE: HanzoSurface = {
   brandName: 'Hanzo Market',
   localNav: NAV,
   primaryCTA: TRY,
-  preFooter: { heading: 'Sell what you build', actions: [TRY] },
+  preFooter: {
+    heading: 'Sell what you build or become a partner',
+    actions: [TRY, { id: 'become-partner', label: 'Become a Partner', href: '/partners' }],
+  },
 }
 
 export function Header() {

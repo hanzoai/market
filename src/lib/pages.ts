@@ -159,7 +159,7 @@ export function serverPage(m: McpListing): Page {
     title: item.title,
     kind: item.kind,
     summary: item.summary,
-    facts: [['Type', LABEL.mcp.one], ['Publisher', item.by], OFF_SHOP],
+    facts: [['Type', LABEL.mcp.one], ['Publisher', item.by], ...fact('Category', m.category), ...fact('Plan', m.plan), OFF_SHOP],
     get: none,
     links,
     ld: software(item, LABEL.mcp.one),
@@ -349,6 +349,11 @@ export const PRIVATE: { path: string; title: string; summary: string }[] = [
   { path: '/sell/listings/new', title: 'New listing', summary: 'A seller publishes a listing.' },
   { path: '/sell/jobs', title: 'Seller jobs', summary: 'The jobs a seller’s organization was hired for.' },
   { path: '/sell/earnings', title: 'Earnings', summary: 'What a seller’s organization was paid, and the 1099s it received.' },
+  { path: '/manage', title: 'Manage', summary: 'Manage installed MCP servers, OAuth providers, and listings for your organization.' },
+  { path: '/build', title: 'Build', summary: 'Build apps, agents, workspace connectors, and MCP servers for Hanzo Market.' },
+  { path: '/partners', title: 'Become a Partner', summary: 'Apply to list your app, connector, or MCP integration across Hanzo Market and Hanzo Team.' },
+  { path: '/contact', title: 'Contact Us', summary: 'Contact Hanzo Market partnerships, sales, security, and developer relations.' },
+  { path: '/collections', title: 'Collections & Categories', summary: 'Curated app collections, AgentExchange, and workplace integration categories.' },
 ]
 
 export function hidden(p: { path: string; title: string; summary: string }): Page {
