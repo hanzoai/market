@@ -29,7 +29,7 @@ import {
   type Shelf,
   type Source,
 } from '~/lib/catalog'
-import { unbuilt, unsigned, why } from '~/lib/http'
+import { SchemaError, unbuilt, unsigned, why } from '~/lib/http'
 import { apps, KINDS, mcpCatalog, shop, skills, type Kind, type Shop } from '~/lib/market'
 import { personas } from '~/lib/personas'
 import { mergeMcpCatalog, mergeShop } from '~/lib/registry'
@@ -41,6 +41,9 @@ import { Act, Column, Eyebrow, Failed, Go, Nothing, Panel, Refusal, Find } from 
 
 /** Cards drawn per page, and asked of a server at a time. */
 export const PAGE = 48
+
+/** Bound remote catalog reads so a degraded API settles promptly onto the static snapshot. */
+export const CATALOG_TIMEOUT_MS = 5_000
 
 const SCAN_LIMIT = 200
 const MAX_APP_SCANS = 10
@@ -63,7 +66,7 @@ interface Found {
 }
 
 async function readPublicApps(q: string, offset: number, limit: number): Promise<{ items: Item[]; total: number }> {
-  const first = parseApps(await apps({ q, limit, offset }))
+  const first = parseApps(await apps({ q, limit, offset }, CATALOG_TIMEOUT_MS))
   if (!first.filtered) {
     return { items: first.data.map(fromApp), total: first.total }
   }
@@ -71,7 +74,7 @@ async function readPublicApps(q: string, offset: number, limit: number): Promise
   const seen = new Set(collected.map((e) => e.id))
   let cursor = offset + first.rawCount
   for (let step = 0; cursor < first.rawTotal && step < MAX_APP_SCANS; step++) {
-    const next = parseApps(await apps({ q, limit: SCAN_LIMIT, offset: cursor }))
+    const next = parseApps(await apps({ q, limit: SCAN_LIMIT, offset: cursor }, CATALOG_TIMEOUT_MS))
     if (next.rawCount === 0) break
     for (const entry of next.data) {
       if (!seen.has(entry.id)) {
@@ -84,6 +87,26 @@ async function readPublicApps(q: string, offset: number, limit: number): Promise
   return { items: collected.map(fromApp), total: collected.length }
 }
 
+/** Synchronous built-in static catalog snapshot rendered immediately and on API degradation. */
+export function staticSnapshot(q: string, type: Kind | ''): Found {
+  const fallbackShop = mergeShop(null, q, type)
+  const resPersonas = personas({ q, limit: PAGE, offset: 0 })
+  const fallbackMcp = mergeMcpCatalog([], q)
+  const resTemplates = templates({ q, limit: PAGE, offset: 0 })
+  const shelves: Shelf[] = [
+    { source: 'listings', kind: null, items: fallbackShop.listings.map(fromListing), total: fallbackShop.total },
+    { source: 'personas', kind: 'persona', items: resPersonas.personas.map(fromPersona), total: resPersonas.total },
+    { source: 'mcp', kind: 'mcp', items: fallbackMcp.catalog.map(fromMcp), total: fallbackMcp.total },
+    { source: 'templates', kind: 'template', items: resTemplates.templates.map(fromTemplate), total: resTemplates.total },
+  ]
+  return {
+    shelves,
+    listed: fallbackShop.facets.kind,
+    notes: [],
+    mcpExtras: fallbackMcp.added,
+  }
+}
+
 /** One page of a server-paged source. */
 async function page(
   source: Source,
@@ -94,7 +117,7 @@ async function page(
   mcpExtras = 0,
 ): Promise<{ items: Item[]; total: number; listed?: Shop['facets']['kind']; mcpExtras?: number }> {
   if (source === 'listings') {
-    const parsed = parseShop(await shop({ q, kind: type, limit, offset }))
+    const parsed = parseShop(await shop({ q, kind: type, limit, offset }, CATALOG_TIMEOUT_MS))
     const m = offset === 0 ? mergeShop(parsed, q, type) : parsed
     return { items: m.listings.map(fromListing), total: m.total, listed: m.facets.kind }
   }
@@ -108,13 +131,16 @@ async function page(
     return { items: res.templates.map(fromTemplate), total: res.total }
   }
   const serverOffset = offset === 0 ? 0 : Math.max(0, offset - mcpExtras)
-  const parsed = parseMcpCatalog(await mcpCatalog({ q, limit, offset: serverOffset }))
+  const parsed = parseMcpCatalog(await mcpCatalog({ q, limit, offset: serverOffset }, CATALOG_TIMEOUT_MS))
   if (offset === 0) {
     const m = mergeMcpCatalog(parsed.catalog, q, parsed.total)
     return { items: m.catalog.map(fromMcp), total: m.total, mcpExtras: m.added }
   }
   return { items: parsed.catalog.map(fromMcp), total: parsed.total + mcpExtras, mcpExtras }
 }
+
+const isRemoteOutage = (reason: unknown): boolean =>
+  !unsigned(reason) && !unbuilt(reason) && !(reason instanceof SchemaError)
 
 function noteFor(source: string, label: string, reason: unknown): Note {
   if (unsigned(reason)) {
@@ -130,7 +156,7 @@ async function find(q: string, type: Kind | ''): Promise<Found> {
     page('listings', q, type, 0, PAGE),
     page('personas', q, type, 0, PAGE),
     page('apps', q, type, 0, PAGE),
-    skills().then(parseSkills),
+    skills(CATALOG_TIMEOUT_MS).then(parseSkills),
     page('mcp', q, type, 0, PAGE),
     page('templates', q, type, 0, PAGE),
   ])
@@ -186,7 +212,21 @@ async function find(q: string, type: Kind | ''): Promise<Found> {
       ? (listed.value.listed ?? null)
       : mergeShop(null, q, type).facets.kind
 
-  return { shelves, listed: listedFacets, notes, mcpExtras }
+  const allRemoteDown =
+    listed.status === 'rejected' &&
+    built.status === 'rejected' &&
+    skilled.status === 'rejected' &&
+    served.status === 'rejected' &&
+    isRemoteOutage(listed.reason) &&
+    isRemoteOutage(built.reason) &&
+    isRemoteOutage(skilled.reason) &&
+    isRemoteOutage(served.reason)
+
+  const finalNotes: Note[] = allRemoteDown
+    ? [{ source: 'offline', says: 'Live catalog is temporarily unavailable — showing the built-in offline catalog.', retry: true }]
+    : notes
+
+  return { shelves, listed: listedFacets, notes: finalNotes, mcpExtras }
 }
 
 export function Browse({ kind }: { kind?: Kind }) {
@@ -209,13 +249,16 @@ export function Browse({ kind }: { kind?: Kind }) {
   // What "Show more" read since, for this view only.
   const [more, setMore] = useState<{ view: string; pages: number; shelves: Shelf[] } | null>(null)
   const mine = more?.view === view ? more : null
-  const shelves = mine?.shelves ?? found.it?.shelves ?? []
+  const snapshot = staticSnapshot(q, type)
+  const active = found.it ?? snapshot
+  const shelves = mine?.shelves ?? active.shelves
   const pages = mine?.pages ?? 1
   const visible = shown(shelves, type)
   const drawn = cards(visible, pages * PAGE)
   const left = Math.max(0, held(visible) - drawn.length)
-  const counts = tally(found.it?.listed ?? null, shelves)
+  const counts = tally(active.listed ?? null, shelves)
   const all = KINDS.reduce((n, k) => n + counts[k], 0)
+  const hasCounts = Boolean(found.it) || drawn.length > 0
   const reading = useRun()
 
   const showMore = () =>
@@ -251,11 +294,11 @@ export function Browse({ kind }: { kind?: Kind }) {
         <Find q={q} label="Search the marketplace" hint="Search agents, apps, skills, MCP servers" onSearch={search} />
         <XStack gap="$2" flexWrap="wrap" justify="center" role="group" aria-label="Type">
           <Act on={!type} onPress={() => facet('')}>
-            All {found.it ? all : ''}
+            All {hasCounts ? all : ''}
           </Act>
           {KINDS.map((k) => (
             <Act key={k} on={type === k} onPress={() => facet(k)}>
-              {LABEL[k].many} {found.it ? counts[k] : ''}
+              {LABEL[k].many} {hasCounts ? counts[k] : ''}
             </Act>
           ))}
         </XStack>
@@ -274,7 +317,7 @@ export function Browse({ kind }: { kind?: Kind }) {
             {n.retry ? <Act onPress={found.again}>Retry</Act> : null}
           </XStack>
         ))}
-        {found.loading && !found.it ? <Nothing says="Loading the catalog…" /> : null}
+        {found.loading && !found.it && !drawn.length ? <Nothing says="Loading the catalog…" /> : null}
         {found.it && !drawn.length ? (
           <Nothing says={q ? `Nothing matches “${q}”.` : 'Nothing here yet.'} />
         ) : null}

@@ -93,18 +93,20 @@ export const LAPSED = 'market:lapsed'
 async function send(call: Call): Promise<Response> {
   const h = headers(call)
   const ms = call.timeoutMs ?? DEFAULT_TIMEOUT_MS
-  const signal =
-    ms > 0 && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(ms) : undefined
+  const controller = ms > 0 && typeof AbortController !== 'undefined' ? new AbortController() : undefined
+  const timer = controller ? setTimeout(() => controller.abort(new DOMException(`Request timed out after ${ms}ms`, 'TimeoutError')), ms) : undefined
   let res: Response
   try {
     res = await fetch(url(call.path, call.query), {
       method: call.method ?? 'GET',
       headers: h,
       body: call.body === undefined ? undefined : JSON.stringify(call.body),
-      ...(signal ? { signal } : {}),
+      ...(controller ? { signal: controller.signal } : {}),
     })
   } catch (e) {
     throw new Silence(`api.hanzo.ai did not answer: ${why(e)}`)
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
   }
   if (res.status === 401 && h.has('Authorization') && typeof window !== 'undefined') window.dispatchEvent(new Event(LAPSED))
   if (!res.ok) throw await refusal(res)

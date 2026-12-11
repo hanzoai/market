@@ -211,7 +211,8 @@ export interface ShopQuery {
 }
 
 /** GET /v1/marketplace/shop — every public listing, any org, no sign-in. 48 a page by default, 200 at most. */
-export const shop = (q: ShopQuery) => request<Shop>({ path: '/v1/marketplace/shop', query: { ...q, verified: q.verified || undefined }, anonymous: true })
+export const shop = (q: ShopQuery, timeoutMs?: number) =>
+  request<Shop>({ path: '/v1/marketplace/shop', query: { ...q, verified: q.verified || undefined }, anonymous: true, timeoutMs })
 
 /** GET /v1/marketplace/shop/{id}. */
 export const shopListing = (id: string) =>
@@ -533,8 +534,8 @@ export interface AppEntry {
   hidden?: boolean
 }
 
-export const apps = (q: { q?: string; org?: string; limit?: number; offset?: number }) =>
-  request<{ data: AppEntry[]; total: number }>({ path: '/v1/catalog', query: q, anonymous: true })
+export const apps = (q: { q?: string; org?: string; limit?: number; offset?: number }, timeoutMs?: number) =>
+  request<{ data: AppEntry[]; total: number }>({ path: '/v1/catalog', query: q, anonymous: true, timeoutMs })
 
 /** GET /.well-known/agent-skills/index.json — the platform's skills directory. Public. */
 export interface SkillEntry {
@@ -553,7 +554,8 @@ export interface SkillIndex {
   skills: SkillEntry[]
 }
 
-export const skills = () => request<SkillIndex>({ path: '/.well-known/agent-skills/index.json', anonymous: true })
+export const skills = (timeoutMs?: number) =>
+  request<SkillIndex>({ path: '/.well-known/agent-skills/index.json', anonymous: true, timeoutMs })
 
 export const skillDoc = (name: string) =>
   text({ path: `/.well-known/agent-skills/${encodeURIComponent(name)}/SKILL.md`, anonymous: true })
@@ -576,8 +578,8 @@ export interface McpListing {
   logo?: string
 }
 
-export const mcpCatalog = (q: { q?: string; limit?: number; offset?: number }) =>
-  request<{ catalog: McpListing[]; total: number }>({ path: '/v1/tool/catalog', query: q })
+export const mcpCatalog = (q: { q?: string; limit?: number; offset?: number }, timeoutMs?: number) =>
+  request<{ catalog: McpListing[]; total: number }>({ path: '/v1/tool/catalog', query: q, timeoutMs })
 
 export const mcpListing = (id: string) => request<McpListing>({ path: `/v1/tool/catalog/${encodeURIComponent(id)}` })
 
