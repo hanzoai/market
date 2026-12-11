@@ -77,6 +77,17 @@ describe('useRead', () => {
     expect(result.current).toMatchObject({ it: 1, loading: true })
     await waitFor(() => expect(result.current.it).toBe(2))
   })
+
+  it('settles cleanly if the reader throws synchronously instead of hanging in loading', async () => {
+    const { result } = renderHook(() =>
+      useRead<string>(() => {
+        throw new Error('sync boom')
+      }, []),
+    )
+    await waitFor(() => expect(result.current.failed).toBe('sync boom'))
+    expect(result.current.loading).toBe(false)
+    expect(result.current.it).toBeNull()
+  })
 })
 
 describe('useRun', () => {

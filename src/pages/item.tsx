@@ -6,7 +6,7 @@ import { Text, XStack, YStack } from '@hanzo/ui'
 import { Star } from 'lucide-react'
 import { useNavigate, useParams } from 'react-router'
 
-import { LABEL } from '~/lib/catalog'
+import { isPublicApp, LABEL, parseApps, parseSkills } from '~/lib/catalog'
 import { appDetail, listingDetail, mcpCall, mcpDetail, personaDetail, skillDetail, templateDetail, type Detail } from '~/lib/detail'
 import { api } from '~/lib/api'
 import { areaLabel, change, check, fees, FREELANCE, fill, language, mine, refresh, type Change, type Profile } from '~/lib/expert'
@@ -32,15 +32,18 @@ export const loadListing = (id: string) =>
     })
     .then(listingDetail)
 
-export const loadApp = (org: string, name: string) =>
-  apps({ q: name, org, limit: 50 }).then((r) => {
-    const hit = r.data.find((e) => e.org === org && e.name === name)
+export const loadApp = (org: string, name: string) => {
+  if (!isPublicApp({ org, name })) return Promise.reject(new Error(`No app named ${org}/${name} in the catalog.`))
+  return apps({ q: name, org, limit: 50 }).then((r) => {
+    const parsed = parseApps(r)
+    const hit = parsed.data.find((e) => e.org === org && e.name === name)
     if (!hit) throw new Error(`No app named ${org}/${name} in the catalog.`)
     return appDetail(hit)
   })
+}
 
 export const loadSkill = (name: string) =>
-  Promise.all([skills(), skillDoc(name).catch(() => '')]).then(([index, doc]) => {
+  Promise.all([skills().then(parseSkills), skillDoc(name).catch(() => '')]).then(([index, doc]) => {
     const hit = index.skills.find((s) => s.name === name)
     if (!hit) throw new Error(`No skill named ${name}.`)
     return skillDetail(hit, doc, api())
@@ -57,6 +60,10 @@ export const loadPersona = (slug: string) =>
 
 export const loadMcp = (id: string) =>
   mcpListing(id)
+    .then((m) => {
+      if (m.hidden === true) throw new Error(`No MCP server named ${id}.`)
+      return m
+    })
     .catch((err) => {
       const fallback = findDefaultMcp(id)
       if (fallback) return fallback
@@ -98,16 +105,8 @@ export function McpPage() {
   const { id = '' } = useParams()
   const session = useSession()
   const fallback = findDefaultMcp(id)
-  const read = useRead(
-    session.loading
-      ? null
-      : () => {
-          if (!session.signedIn && fallback) return Promise.resolve(mcpDetail(fallback))
-          return loadMcp(id)
-        },
-    [id, session.loading, session.signedIn],
-  )
-  if (!session.loading && !fallback && (!session.signedIn || needsSession(read.status))) {
+  const read = useRead(() => loadMcp(id), [id, session.signedIn])
+  if (!fallback && needsSession(read.status)) {
     return (
       <Column gap="$4" py="$8">
         <Eyebrow>MCP server</Eyebrow>

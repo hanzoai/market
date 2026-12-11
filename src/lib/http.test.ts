@@ -1,4 +1,4 @@
-import { blob, LAPSED, lost, needsSession, notServed, Refusal, request, Silence, text, unbuilt, unsigned, url, why } from '~/lib/http'
+import { blob, LAPSED, lost, needsSession, notServed, Refusal, request, SchemaError, Silence, text, unbuilt, unsigned, url, why } from '~/lib/http'
 import { show } from '~/lib/token'
 
 const jwt = `h.${btoa(JSON.stringify({ sub: 's', orgs: ['acme'] }))}.s`
@@ -130,5 +130,12 @@ describe('http', () => {
     expect(lost(new Refusal(503, 'down'))).toBe(true)
     expect(lost(new Refusal(404, 'no route'))).toBe(false)
     expect(lost(new Refusal(501, 'not implemented'))).toBe(false)
+  })
+
+  it('raises SchemaError when a 200 response is not valid JSON (such as an HTML fallback)', async () => {
+    vi.stubGlobal('fetch', answer(200, '<!doctype html><html></html>', 'text/html'))
+    const e = await request({ path: '/v1/catalog', anonymous: true }).catch((x: unknown) => x)
+    expect(e).toBeInstanceOf(SchemaError)
+    expect(why(e)).toContain('/v1/catalog')
   })
 })

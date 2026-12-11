@@ -123,15 +123,18 @@ export function zones(also: string): string[] {
 
 /** The most one read of the shop returns. */
 export const PAGE = 200
+/** Upper bound on pages read by `every`, guarding against non-terminating server totals. */
+const MAX_PAGES = 50
 
 /** Every row of a paged read, asked for `PAGE` at a time until the server's total is read. */
 export async function every(ask: (offset: number, limit: number) => Promise<Pick<Shop, 'listings' | 'total'>>): Promise<ShopListing[]> {
   const out: ShopListing[] = []
-  for (let total = 1; out.length < total; ) {
+  for (let total = 1, step = 0; out.length < total && step < MAX_PAGES; step++) {
     const page = await ask(out.length, PAGE)
+    if (!page || !Array.isArray(page.listings)) throw new Error('Unexpected shop response: missing listings.')
     if (!page.listings.length) break
     out.push(...page.listings)
-    total = page.total
+    total = typeof page.total === 'number' && Number.isFinite(page.total) && page.total >= 0 ? Math.floor(page.total) : out.length
   }
   return out
 }

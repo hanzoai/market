@@ -31,6 +31,7 @@ const PORT = 3330
 const config = hanzo(
   {
     plugins: [react()],
+    build: { sourcemap: false },
     server: { port: PORT, allowedHosts: true, proxy },
     preview: { port: PORT, allowedHosts: true, proxy },
   },

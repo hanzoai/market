@@ -527,6 +527,10 @@ export interface AppEntry {
   license?: string
   /** The repository a fork tracks, as owner/name. */
   upstream?: string
+  /** Visibility scope reported by /v1/catalog (e.g. "public"). */
+  scope?: string
+  /** Optional hidden flag when present on catalog entries. */
+  hidden?: boolean
 }
 
 export const apps = (q: { q?: string; org?: string; limit?: number; offset?: number }) =>
@@ -537,8 +541,10 @@ export interface SkillEntry {
   name: string
   service: string
   description: string
-  path: string
+  path?: string
+  url?: string
   sha256?: string
+  digest?: string
 }
 
 export interface SkillIndex {
@@ -552,7 +558,7 @@ export const skills = () => request<SkillIndex>({ path: '/.well-known/agent-skil
 export const skillDoc = (name: string) =>
   text({ path: `/.well-known/agent-skills/${encodeURIComponent(name)}/SKILL.md`, anonymous: true })
 
-/** GET /v1/tool/catalog — the MCP server registry. Needs a session today. */
+/** GET /v1/tool/catalog — the MCP server registry. Public on api.hanzo.ai; sends auth if signed in. */
 export interface McpListing {
   id: string
   name: string
@@ -566,6 +572,7 @@ export interface McpListing {
   remotes?: { transport: string; url: string }[]
   featured: boolean
   official: boolean
+  hidden?: boolean
   logo?: string
 }
 

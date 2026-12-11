@@ -29,6 +29,17 @@ export class Silence extends Error {
   }
 }
 
+/** The platform answered 2xx, but not with a shape this storefront understands. */
+export class SchemaError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'SchemaError'
+  }
+}
+
+/** Default timeout for gateway requests so a stalled upstream never hangs a loader forever. */
+export const DEFAULT_TIMEOUT_MS = 15_000
+
 export type Query = Record<string, string | number | boolean | undefined | null>
 
 export interface Call {
@@ -38,6 +49,8 @@ export interface Call {
   body?: unknown
   /** Send no credential even when signed in (public reads). */
   anonymous?: boolean
+  /** Override request timeout in milliseconds. */
+  timeoutMs?: number
 }
 
 export function url(path: string, query?: Query): string {
@@ -79,12 +92,16 @@ export const LAPSED = 'market:lapsed'
 
 async function send(call: Call): Promise<Response> {
   const h = headers(call)
+  const ms = call.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  const signal =
+    ms > 0 && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(ms) : undefined
   let res: Response
   try {
     res = await fetch(url(call.path, call.query), {
       method: call.method ?? 'GET',
       headers: h,
       body: call.body === undefined ? undefined : JSON.stringify(call.body),
+      ...(signal ? { signal } : {}),
     })
   } catch (e) {
     throw new Silence(`api.hanzo.ai did not answer: ${why(e)}`)
@@ -98,7 +115,12 @@ async function send(call: Call): Promise<Response> {
 export async function request<T>(call: Call): Promise<T> {
   const res = await send(call)
   if (res.status === 204) return undefined as T
-  return (await res.json()) as T
+  const raw = await res.text()
+  try {
+    return JSON.parse(raw) as T
+  } catch {
+    throw new SchemaError(`Unexpected response format from ${call.path}.`)
+  }
 }
 
 /** A text answer (SKILL.md). */

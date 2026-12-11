@@ -1,4 +1,30 @@
-import { cards, fromApp, fromListing, fromMcp, fromPersona, fromSkill, fromTemplate, held, isKind, LABEL, matches, PATH, sellerName, shown, tally, wanted, type Shelf } from '~/lib/catalog'
+import {
+  cards,
+  fromApp,
+  fromListing,
+  fromMcp,
+  fromPersona,
+  fromSkill,
+  fromTemplate,
+  held,
+  isKind,
+  isPublicApp,
+  isPublicAppPath,
+  LABEL,
+  matches,
+  parseApps,
+  parseMcpCatalog,
+  parseShop,
+  parseSkills,
+  PATH,
+  REVEALED_HANZO_APPS,
+  sellerName,
+  shown,
+  tally,
+  wanted,
+  type Shelf,
+} from '~/lib/catalog'
+import { SchemaError } from '~/lib/http'
 import { KINDS, type AppEntry, type McpListing, type ShopListing } from '~/lib/market'
 import { findPersona, personas, personaSummary } from '~/lib/personas'
 import { findDefaultListing, findDefaultMcp, mergeMcpCatalog, mergeShop } from '~/lib/registry'
@@ -150,9 +176,99 @@ describe('catalog', () => {
     expect(findDefaultListing('hanzo_dev')?.kind).toBe('tool')
     expect(findDefaultListing('jailbreak-400')?.kind).toBe('capability')
 
-    const mergedMcp = mergeMcpCatalog([mcp], '')
-    expect(mergedMcp.total).toBeGreaterThan(20)
+    const mergedMcp = mergeMcpCatalog([mcp], '', 89_129)
+    expect(mergedMcp.total).toBeGreaterThan(89_129)
     expect(mergeMcpCatalog([], 'slack').total).toBeGreaterThanOrEqual(1)
     expect(findDefaultMcp('hanzo-mcp')?.official).toBe(true)
+  })
+
+  it('enforces the revealed-app allowlist and confidentiality guard', () => {
+    expect([...REVEALED_HANZO_APPS].toSorted()).toEqual(['bot', 'chat', 'design', 'dev', 'flow', 'research', 'science', 'studio', 'team', 'terminal'])
+    expect(isPublicApp({ org: 'hanzo', name: 'dev', scope: 'public' })).toBe(true)
+    expect(isPublicApp({ org: 'hanzo', name: 'hanzo-studio', scope: 'public' })).toBe(true)
+    expect(isPublicApp({ org: 'hanzo', name: 'unrevealed-codename-xyz', scope: 'public' })).toBe(false)
+    expect(isPublicApp({ org: 'admin', name: 'internal-sku-01', scope: 'public' })).toBe(false)
+    expect(isPublicApp({ org: 'hanzo', name: 'dev', scope: 'private' })).toBe(false)
+    expect(isPublicApp({ org: 'hanzo', name: 'dev', hidden: true })).toBe(false)
+    expect(isPublicApp({ org: 'acme', name: 'community-app', scope: 'public' })).toBe(true)
+    expect(isPublicApp({ org: 'acme', name: 'private-app', scope: 'private' })).toBe(false)
+
+    expect(isPublicAppPath('/apps/hanzo/dev')).toBe(true)
+    expect(isPublicAppPath('/apps/hanzo/hanzo-bot')).toBe(true)
+    expect(isPublicAppPath('/apps/hanzo/unrevealed-codename-xyz')).toBe(false)
+    expect(isPublicAppPath('/apps/acme/community-app')).toBe(true)
+    expect(isPublicAppPath('/l/lst_1')).toBe(true)
+    expect(isPublicAppPath('/apps/hanzo/%E0%A4%A')).toBe(false)
+  })
+
+  it('validates response envelopes and rejects incompatible schemas cleanly', () => {
+    expect(() => parseShop(null)).toThrow(SchemaError)
+    expect(() => parseShop({})).toThrow(SchemaError)
+    expect(() => parseApps(null)).toThrow(SchemaError)
+    expect(() => parseApps({ data: 'nope' })).toThrow(SchemaError)
+    expect(() => parseSkills({})).toThrow(SchemaError)
+    expect(() => parseMcpCatalog([])).toThrow(SchemaError)
+
+    const shopParsed = parseShop({
+      listings: [
+        listing,
+        { ...listing, id: 'lst_hidden', public: false },
+        { id: 'lst_minimal', kind: 'tool', title: 'Minimal Tool' },
+        { id: 'lst_bad_kind', kind: 'unknown', title: 'Bad' },
+      ],
+      total: 4,
+    })
+    expect(shopParsed.listings.map((l) => l.id)).toEqual(['lst_1', 'lst_minimal'])
+    expect(shopParsed.total).toBe(3)
+    expect(shopParsed.facets).toEqual({ kind: {}, category: {}, price: {}, rating: {} })
+
+    const appsParsed = parseApps({
+      data: [
+        { id: 'hanzo/dev', org: 'hanzo', name: 'dev', kind: 'site', origin: 'community', forkable: true, scope: 'public' },
+        { id: 'hanzo/unrevealed-sku', org: 'hanzo', name: 'unrevealed-sku', kind: 'site', origin: 'community', forkable: false, scope: 'public' },
+        { bad: true },
+      ],
+      total: 2,
+    })
+    expect(appsParsed.filtered).toBe(true)
+    expect(appsParsed.data.map((a) => a.id)).toEqual(['hanzo/dev'])
+    expect(appsParsed.total).toBe(1)
+
+    const skillsParsed = parseSkills({
+      base_url: 'https://api.hanzo.ai',
+      skills: [
+        { name: 'account_appearance', service: 'account', description: 'Read appearance.', url: '/.well-known/agent-skills/account_appearance/SKILL.md', digest: 'sha256:abc' },
+        { name: '' },
+      ],
+    })
+    expect(skillsParsed.skill_count).toBe(1)
+    expect(skillsParsed.skills[0]).toMatchObject({ name: 'account_appearance', sha256: 'sha256:abc', url: '/.well-known/agent-skills/account_appearance/SKILL.md' })
+
+    const mcpParsed = parseMcpCatalog({
+      catalog: [
+        mcp,
+        { ...mcp, id: 'hidden_mcp', name: 'hidden', hidden: true },
+        { id: 'minimal_mcp', name: 'minimal' },
+      ],
+      total: 100,
+    })
+    expect(mcpParsed.catalog.map((m) => m.id)).toEqual(['com.stripe_mcp', 'minimal_mcp'])
+    expect(mcpParsed.total).toBe(99)
+  })
+
+  it('avoids double-counting shop agents when browsing another kind and tolerates non-finite totals', () => {
+    const remote = parseShop({
+      listings: [{ ...listing, id: 'lst_13d4779e64963660', kind: 'mcp', tool: 'cloud-mcp', title: 'Hanzo Cloud MCP' }],
+      total: 1,
+      facets: { kind: { agent: 8, mcp: 1 }, category: {}, price: {}, rating: {} },
+    })
+    const merged = mergeShop(remote, '', 'mcp')
+    // 8 canonical shop agents + 10 non-canonical OSS specialist agents = 18 (not 26).
+    expect(merged.facets.kind.agent).toBe(18)
+
+    const nanShelf = shelf('apps', 'app', [], Number.NaN)
+    const okShelf = shelf('skills', 'skill', [fromSkill({ name: 'x', service: 's', description: '', path: '' })], 1)
+    expect(held([nanShelf, okShelf])).toBe(1)
+    expect(cards([nanShelf, okShelf], 10).map((i) => i.key)).toEqual(['skill:x'])
   })
 })

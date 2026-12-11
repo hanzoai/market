@@ -2,11 +2,33 @@
 // together and faceted by type. Each source is paged from its server, and every
 // count is the server's total, so everything a source holds is reachable.
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Box, Text, XStack, YStack } from '@hanzo/ui'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 
-import { cards, fromApp, fromListing, fromMcp, fromPersona, fromSkill, fromTemplate, held, LABEL, matches, PATH, shown, tally, wanted, type Item, type Shelf, type Source } from '~/lib/catalog'
+import {
+  cards,
+  fromApp,
+  fromListing,
+  fromMcp,
+  fromPersona,
+  fromSkill,
+  fromTemplate,
+  held,
+  LABEL,
+  matches,
+  parseApps,
+  parseMcpCatalog,
+  parseShop,
+  parseSkills,
+  PATH,
+  shown,
+  tally,
+  wanted,
+  type Item,
+  type Shelf,
+  type Source,
+} from '~/lib/catalog'
 import { unbuilt, unsigned, why } from '~/lib/http'
 import { apps, KINDS, mcpCatalog, shop, skills, type Kind, type Shop } from '~/lib/market'
 import { personas } from '~/lib/personas'
@@ -20,86 +42,151 @@ import { Act, Column, Eyebrow, Failed, Go, Nothing, Panel, Refusal, Find } from 
 /** Cards drawn per page, and asked of a server at a time. */
 export const PAGE = 48
 
+const SCAN_LIMIT = 200
+const MAX_APP_SCANS = 10
+
+interface Note {
+  source: string
+  says: string
+  signIn?: boolean
+  retry?: boolean
+}
+
 interface Found {
   shelves: Shelf[]
   /** The shop's own counts by kind, or null when the shop did not answer. */
   listed: Partial<Record<Kind, number>> | null
   /** One sentence per source that could not answer, keyed by source. */
-  notes: { source: string; says: string; signIn?: boolean }[]
+  notes: Note[]
+  /** Number of static OSS MCP defaults prepended to page 0 for offset math. */
+  mcpExtras: number
+}
+
+async function readPublicApps(q: string, offset: number, limit: number): Promise<{ items: Item[]; total: number }> {
+  const first = parseApps(await apps({ q, limit, offset }))
+  if (!first.filtered) {
+    return { items: first.data.map(fromApp), total: first.total }
+  }
+  const collected = [...first.data]
+  const seen = new Set(collected.map((e) => e.id))
+  let cursor = offset + first.rawCount
+  for (let step = 0; cursor < first.rawTotal && step < MAX_APP_SCANS; step++) {
+    const next = parseApps(await apps({ q, limit: SCAN_LIMIT, offset: cursor }))
+    if (next.rawCount === 0) break
+    for (const entry of next.data) {
+      if (!seen.has(entry.id)) {
+        seen.add(entry.id)
+        collected.push(entry)
+      }
+    }
+    cursor += next.rawCount
+  }
+  return { items: collected.map(fromApp), total: collected.length }
 }
 
 /** One page of a server-paged source. */
-function page(source: Source, q: string, type: Kind | '', offset: number, limit: number): Promise<{ items: Item[]; total: number; listed?: Shop['facets']['kind'] }> {
-  if (source === 'listings')
-    return shop({ q, kind: type, limit, offset }).then((r) => {
-      const m = offset === 0 ? mergeShop(r, q, type) : r
-      return { items: m.listings.map(fromListing), total: m.total, listed: m.facets.kind }
-    })
+async function page(
+  source: Source,
+  q: string,
+  type: Kind | '',
+  offset: number,
+  limit: number,
+  mcpExtras = 0,
+): Promise<{ items: Item[]; total: number; listed?: Shop['facets']['kind']; mcpExtras?: number }> {
+  if (source === 'listings') {
+    const parsed = parseShop(await shop({ q, kind: type, limit, offset }))
+    const m = offset === 0 ? mergeShop(parsed, q, type) : parsed
+    return { items: m.listings.map(fromListing), total: m.total, listed: m.facets.kind }
+  }
   if (source === 'personas') {
     const res = personas({ q, limit, offset })
-    return Promise.resolve({ items: res.personas.map(fromPersona), total: res.total })
+    return { items: res.personas.map(fromPersona), total: res.total }
   }
-  if (source === 'apps') return apps({ q, limit, offset }).then((r) => ({ items: r.data.map(fromApp), total: r.total }))
+  if (source === 'apps') return readPublicApps(q, offset, limit)
   if (source === 'templates') {
     const res = templates({ q, limit, offset })
-    return Promise.resolve({ items: res.templates.map(fromTemplate), total: res.total })
+    return { items: res.templates.map(fromTemplate), total: res.total }
   }
-  return mcpCatalog({ q, limit, offset })
-    .then((r) => {
-      const m = mergeMcpCatalog(r.catalog, q)
-      return { items: m.catalog.slice(offset, offset + limit).map(fromMcp), total: m.total }
-    })
-    .catch(() => {
-      const m = mergeMcpCatalog([], q)
-      return { items: m.catalog.slice(offset, offset + limit).map(fromMcp), total: m.total }
-    })
+  const serverOffset = offset === 0 ? 0 : Math.max(0, offset - mcpExtras)
+  const parsed = parseMcpCatalog(await mcpCatalog({ q, limit, offset: serverOffset }))
+  if (offset === 0) {
+    const m = mergeMcpCatalog(parsed.catalog, q, parsed.total)
+    return { items: m.catalog.map(fromMcp), total: m.total, mcpExtras: m.added }
+  }
+  return { items: parsed.catalog.map(fromMcp), total: parsed.total + mcpExtras, mcpExtras }
+}
+
+function noteFor(source: string, label: string, reason: unknown): Note {
+  if (unsigned(reason)) {
+    return { source, says: `Sign in to load ${label.toLowerCase()}.`, signIn: true }
+  }
+  return { source, says: `${label}: ${why(reason)}`, retry: true }
 }
 
 /** The first page of every source: what this view shows, and every type's count. */
-async function find(q: string, type: Kind | '', signedIn: boolean): Promise<Found> {
-  const notes: Found['notes'] = []
+async function find(q: string, type: Kind | ''): Promise<Found> {
+  const notes: Note[] = []
   const [listed, personified, built, skilled, served, templated] = await Promise.allSettled([
     page('listings', q, type, 0, PAGE),
     page('personas', q, type, 0, PAGE),
     page('apps', q, type, 0, PAGE),
-    skills(),
+    skills().then(parseSkills),
     page('mcp', q, type, 0, PAGE),
     page('templates', q, type, 0, PAGE),
   ])
   const shelves: Shelf[] = []
-  if (listed.status === 'fulfilled') shelves.push({ source: 'listings', kind: null, items: listed.value.items, total: listed.value.total })
-  else {
+  if (listed.status === 'fulfilled') {
+    shelves.push({ source: 'listings', kind: null, items: listed.value.items, total: listed.value.total })
+  } else {
     const fallback = mergeShop(null, q, type)
     shelves.push({ source: 'listings', kind: null, items: fallback.listings.map(fromListing), total: fallback.total })
-    if (unbuilt(listed.reason))
+    if (unsigned(listed.reason)) notes.push({ source: 'listings', says: 'Sign in to load seller listings.', signIn: true })
+    else if (unbuilt(listed.reason))
       notes.push({ source: 'listings', says: 'Listings published by sellers appear here once the public shop is live.' })
-    else notes.push({ source: 'listings', says: `Seller listings: ${why(listed.reason)}` })
+    else notes.push({ source: 'listings', says: `Seller listings: ${why(listed.reason)}`, retry: true })
   }
 
-  if (personified.status === 'fulfilled') shelves.push({ source: 'personas', kind: 'persona', items: personified.value.items, total: personified.value.total })
+  if (personified.status === 'fulfilled') {
+    shelves.push({ source: 'personas', kind: 'persona', items: personified.value.items, total: personified.value.total })
+  }
 
-  if (built.status === 'fulfilled') shelves.push({ source: 'apps', kind: 'app', items: built.value.items, total: built.value.total })
-  else notes.push({ source: 'apps', says: `Apps: ${why(built.reason)}` })
+  if (built.status === 'fulfilled') {
+    shelves.push({ source: 'apps', kind: 'app', items: built.value.items, total: built.value.total })
+  } else {
+    notes.push(noteFor('apps', 'Apps', built.reason))
+  }
 
   if (skilled.status === 'fulfilled') {
     // The skills directory is one document: read whole, searched here.
     const hit = skilled.value.skills.map(fromSkill).filter((i) => matches(i, q))
     shelves.push({ source: 'skills', kind: 'skill', items: hit, total: hit.length })
-  } else notes.push({ source: 'skills', says: `Skills: ${why(skilled.reason)}` })
+  } else {
+    notes.push(noteFor('skills', 'Skills', skilled.reason))
+  }
 
-  if (served.status === 'fulfilled') shelves.push({ source: 'mcp', kind: 'mcp', items: served.value.items, total: served.value.total })
-  else if (!signedIn || unsigned(served.reason))
-    notes.push({ source: 'mcp', says: 'Sign in to include MCP servers from the registry.', signIn: true })
-  else notes.push({ source: 'mcp', says: `MCP servers: ${why(served.reason)}` })
+  let mcpExtras = 0
+  if (served.status === 'fulfilled') {
+    mcpExtras = served.value.mcpExtras ?? 0
+    shelves.push({ source: 'mcp', kind: 'mcp', items: served.value.items, total: served.value.total })
+  } else {
+    const fallback = mergeMcpCatalog([], q)
+    mcpExtras = fallback.added
+    shelves.push({ source: 'mcp', kind: 'mcp', items: fallback.catalog.map(fromMcp), total: fallback.total })
+    if (unsigned(served.reason))
+      notes.push({ source: 'mcp', says: 'Sign in to include MCP servers from the registry.', signIn: true })
+    else notes.push({ source: 'mcp', says: `MCP servers: ${why(served.reason)}`, retry: true })
+  }
 
-  if (templated.status === 'fulfilled') shelves.push({ source: 'templates', kind: 'template', items: templated.value.items, total: templated.value.total })
+  if (templated.status === 'fulfilled') {
+    shelves.push({ source: 'templates', kind: 'template', items: templated.value.items, total: templated.value.total })
+  }
 
   const listedFacets =
     listed.status === 'fulfilled'
       ? (listed.value.listed ?? null)
       : mergeShop(null, q, type).facets.kind
 
-  return { shelves, listed: listedFacets, notes }
+  return { shelves, listed: listedFacets, notes, mcpExtras }
 }
 
 export function Browse({ kind }: { kind?: Kind }) {
@@ -109,8 +196,16 @@ export function Browse({ kind }: { kind?: Kind }) {
   const q = params.get('q') ?? ''
   const type: Kind | '' = kind ?? ''
 
-  const view = `${q}\n${type}\n${session.signedIn}`
-  const found = useRead(session.loading ? null : () => find(q, type, session.signedIn), [view, session.loading])
+  const view = `${q}\n${type}`
+  const found = useRead(() => find(q, type), [view])
+  const prevSignedIn = useRef(session.signedIn)
+  useEffect(() => {
+    if (session.signedIn && !prevSignedIn.current && found.it?.notes.some((n) => n.signIn)) {
+      found.again()
+    }
+    prevSignedIn.current = session.signedIn
+  }, [session.signedIn, found])
+
   // What "Show more" read since, for this view only.
   const [more, setMore] = useState<{ view: string; pages: number; shelves: Shelf[] } | null>(null)
   const mine = more?.view === view ? more : null
@@ -118,7 +213,7 @@ export function Browse({ kind }: { kind?: Kind }) {
   const pages = mine?.pages ?? 1
   const visible = shown(shelves, type)
   const drawn = cards(visible, pages * PAGE)
-  const left = held(visible) - drawn.length
+  const left = Math.max(0, held(visible) - drawn.length)
   const counts = tally(found.it?.listed ?? null, shelves)
   const all = KINDS.reduce((n, k) => n + counts[k], 0)
   const reading = useRun()
@@ -127,7 +222,10 @@ export function Browse({ kind }: { kind?: Kind }) {
     void reading.run(async () => {
       const next = pages + 1
       const asks = wanted(visible, next * PAGE)
-      const got = await Promise.all(asks.map((a) => page(a.source, q, type, a.offset, a.limit).then((r) => [a.source, r.items] as const)))
+      const mcpExtras = found.it?.mcpExtras ?? 0
+      const got = await Promise.all(
+        asks.map((a) => page(a.source, q, type, a.offset, a.limit, mcpExtras).then((r) => [a.source, r.items] as const)),
+      )
       const add = new Map(got)
       setMore({ view, pages: next, shelves: shelves.map((s) => ({ ...s, items: [...s.items, ...(add.get(s.source) ?? [])] })) })
     })
@@ -166,16 +264,17 @@ export function Browse({ kind }: { kind?: Kind }) {
       <Column gap="$4" py="$0">
         {found.failed ? <Failed what="search the marketplace" why={found.failed} /> : null}
         {found.it?.notes.map((n) => (
-          <XStack key={n.source} items="center" gap="$3" flexWrap="wrap" data-note={n.source}>
+          <XStack key={n.source} items="center" gap="$3" flexWrap="wrap" data-note={n.source} role={n.retry ? 'alert' : 'status'}>
             <Text fontSize="$2" color="$quiet">
               {n.says}
             </Text>
             {n.signIn && !session.signedIn ? (
               <Act onPress={session.signIn}>Sign in</Act>
             ) : null}
+            {n.retry ? <Act onPress={found.again}>Retry</Act> : null}
           </XStack>
         ))}
-        {!found.it && !found.failed ? <Nothing says="Loading the catalog…" /> : null}
+        {found.loading && !found.it ? <Nothing says="Loading the catalog…" /> : null}
         {found.it && !drawn.length ? (
           <Nothing says={q ? `Nothing matches “${q}”.` : 'Nothing here yet.'} />
         ) : null}
@@ -218,13 +317,15 @@ export function Browse({ kind }: { kind?: Kind }) {
             <XStack items="center" justify="space-between" flexWrap="wrap" gap="$3">
               <YStack gap="$1" flex={1} minW={240}>
                 <Text fontSize="$3" fontWeight="600" color="$ink">
-                  From CLI to L3–L9 Certified Sensei &amp; Escrowed Work
+                  One Ecosystem: Hanzo App, Market, Network &amp; Certified Sensei
                 </Text>
                 <Text fontSize="$2" color="$soft">
-                  Install the CLI at hanzo.sh, earn free L1–L3 credentials at Hanzo University, and unlock verified human Sensei work on Sensei Group.
+                  Open first-party apps in Hanzo App, deploy or provide open compute on Hanzo Network, install the CLI at hanzo.sh, earn free L1–L3 credentials at Hanzo University, and unlock verified human Sensei work on Sensei Group.
                 </Text>
               </YStack>
               <XStack gap="$2" flexWrap="wrap">
+                <Go to="https://hanzo.app">Hanzo App</Go>
+                <Go to="https://hanzo.network">Hanzo Network</Go>
                 <Go to="https://hanzo.ai/university">Hanzo University (L1–L9)</Go>
                 <Go to="https://sensei.group">Sensei Group (L3+)</Go>
                 <Go to="https://hanzo.sh">Install CLI</Go>
