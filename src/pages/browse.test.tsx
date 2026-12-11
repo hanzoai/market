@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { MemoryRouter } from 'react-router'
 
@@ -223,5 +223,50 @@ describe('Browse catalog regression suite', () => {
     expect(screen.queryByText('Unrevealed Codename')).toBeNull()
     expect(document.body.textContent).not.toContain('unrevealed-codename-01')
     await expect(loadApp('hanzo', 'unrevealed-codename-01')).rejects.toThrow(/No app named hanzo\/unrevealed-codename-01/)
+  })
+
+  it('falls back to built-in static catalog with offline banner and Retry when all API endpoints abort or fail', async () => {
+    let healthy = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL) => {
+        if (!healthy) throw new DOMException('The operation was aborted', 'AbortError')
+        const u = new URL(String(input))
+        if (u.pathname === '/v1/marketplace/shop') return json(SHOP_OK)
+        if (u.pathname === '/v1/catalog') return json(APPS_OK)
+        if (u.pathname === '/.well-known/agent-skills/index.json') return json(SKILLS_OK)
+        if (u.pathname === '/v1/tool/catalog') return json(MCP_OK)
+        return new Response('not found', { status: 404 })
+      }),
+    )
+    mount('/')
+    // Never stuck on infinite loader; built-in static catalog items render immediately.
+    expect(screen.queryByText('Loading the catalog…')).toBeNull()
+    expect(document.querySelectorAll('[data-item]').length).toBeGreaterThan(0)
+    // After API aborts settle, shows single degraded/offline banner with Retry button.
+    await waitFor(() => {
+      const offline = document.querySelector('[data-note="offline"]')
+      expect(offline).toBeTruthy()
+      expect(offline?.textContent).toContain('Live catalog is temporarily unavailable')
+    })
+    expect(screen.queryByText('Loading the catalog…')).toBeNull()
+    expect(document.querySelectorAll('[data-item]').length).toBeGreaterThan(0)
+    // Clicking Retry after API recovers hydrates live items and clears the offline banner.
+    healthy = true
+    fireEvent.click(screen.getByText('Retry'))
+    await waitFor(() => {
+      expect(document.querySelector('[data-note="offline"]')).toBeNull()
+      expect(screen.getByText('Hanzo Cloud MCP')).toBeTruthy()
+    })
+  })
+
+  it('renders built-in static catalog immediately while API requests are still pending', () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<Response>(() => {})),
+    )
+    mount('/')
+    expect(screen.queryByText('Loading the catalog…')).toBeNull()
+    expect(document.querySelectorAll('[data-item]').length).toBeGreaterThan(0)
   })
 })
