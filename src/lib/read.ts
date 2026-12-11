@@ -40,7 +40,8 @@ export function useRead<T>(get: (() => Promise<T>) | null, deps: unknown[]): Rea
     let live = true
     if (on) {
       setAsking(true)
-      void run()
+      void Promise.resolve()
+        .then(() => run())
         .then((got) => {
           if (live) setAnswer({ of: run, it: got, failed: null, status: null })
         })

@@ -201,13 +201,18 @@ export function appPage(e: AppEntry): Page {
 /** A skill of the platform's directory (api.hanzo.ai/.well-known/agent-skills): a SKILL.md an agent loads. */
 export function skillPage(s: SkillEntry, base: string): Page {
   const item = fromSkill(s)
-  const md = `${base}/.well-known/agent-skills/${s.path}`
+  const md = s.url
+    ? s.url.startsWith('http')
+      ? s.url
+      : `${base}${s.url.startsWith('/') ? '' : '/'}${s.url}`
+    : `${base}/.well-known/agent-skills/${s.path ?? `${encodeURIComponent(s.name)}/SKILL.md`}`
+  const hash = s.sha256 ?? s.digest
   return {
     path: item.href,
     title: item.title,
     kind: item.kind,
     summary: item.summary,
-    facts: [['Type', LABEL.skill.one], ['Publisher', item.by], ['Category', s.service], ['Price', 'Free to read'], ...fact('SHA-256', s.sha256)],
+    facts: [['Type', LABEL.skill.one], ['Publisher', item.by], ['Category', s.service], ['Price', 'Free to read'], ...fact('SHA-256', hash)],
     get: none,
     links: [{ label: 'SKILL.md', href: md }],
     ld: software(item, s.service, { sameAs: [md] }),
@@ -558,10 +563,16 @@ export function successor(path: string): string {
  * live retired list carried, that this build does not write. A path that came
  * back is dropped; one already retired keeps its date.
  */
-export function retire(listed: string[], before: Retired[], now: ReadonlySet<string>, today: string): Retired[] {
+export function retire(
+  listed: string[],
+  before: Retired[],
+  now: ReadonlySet<string>,
+  today: string,
+  keep: (path: string) => boolean = () => true,
+): Retired[] {
   const out = new Map<string, Retired>()
-  for (const r of before) if (!now.has(r.path) && writable(r.path)) out.set(r.path, { ...r, to: now.has(r.to) ? r.to : successor(r.path) })
-  for (const p of listed) if (!now.has(p) && !out.has(p) && writable(p) && p !== '/') out.set(p, { path: p, to: successor(p), since: today })
+  for (const r of before) if (!now.has(r.path) && writable(r.path) && keep(r.path)) out.set(r.path, { ...r, to: now.has(r.to) ? r.to : successor(r.path) })
+  for (const p of listed) if (!now.has(p) && !out.has(p) && writable(p) && p !== '/' && keep(p)) out.set(p, { path: p, to: successor(p), since: today })
   return [...out.values()].toSorted((a, b) => a.path.localeCompare(b.path))
 }
 

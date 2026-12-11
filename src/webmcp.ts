@@ -3,7 +3,21 @@
 // document.modelContext (or the earlier navigator.modelContext). Nothing here
 // buys, installs or signs in.
 
-import { fromApp, fromListing, fromMcp, fromPersona, fromSkill, fromTemplate, isKind, matches, type Item } from '~/lib/catalog'
+import {
+  fromApp,
+  fromListing,
+  fromMcp,
+  fromPersona,
+  fromSkill,
+  fromTemplate,
+  isKind,
+  matches,
+  parseApps,
+  parseMcpCatalog,
+  parseShop,
+  parseSkills,
+  type Item,
+} from '~/lib/catalog'
 import { listingDetail, mcpCall, type Detail } from '~/lib/detail'
 import { apps, KINDS, mcpCatalog, shop, shopListing, skills, type Kind } from '~/lib/market'
 import { SITE, twin } from '~/lib/pages'
@@ -83,14 +97,21 @@ export const search: Tool = {
     const want = (k: Kind) => !kind || kind === k
     const reads = [
       source('shop', async () => {
-        const remote = await shop({ q, kind, limit })
+        const remote = parseShop(await shop({ q, kind, limit }))
         const sold = new Set(remote.listings.map((l) => l.id))
         return mergeShop(remote, q, kind).listings.map((l) => hit(fromListing(l), sold.has(l.id)))
       }),
       ...(want('persona') ? [source('personas', async () => personas({ q, limit }).personas.map((p) => hit(fromPersona(p))))] : []),
-      ...(want('app') ? [source('apps', async () => (await apps({ q, limit })).data.map((e) => hit(fromApp(e))))] : []),
-      ...(want('skill') ? [source('skills', async () => (await skills()).skills.map(fromSkill).filter((i) => matches(i, q)).map((i) => hit(i)))] : []),
-      ...(want('mcp') ? [source('mcp', async () => mergeMcpCatalog((await mcpCatalog({ q, limit })).catalog, q).catalog.map((m) => hit(fromMcp(m))))] : []),
+      ...(want('app') ? [source('apps', async () => parseApps(await apps({ q, limit })).data.map((e) => hit(fromApp(e))))] : []),
+      ...(want('skill') ? [source('skills', async () => parseSkills(await skills()).skills.map(fromSkill).filter((i) => matches(i, q)).map((i) => hit(i)))] : []),
+      ...(want('mcp')
+        ? [
+            source('mcp', async () => {
+              const parsed = parseMcpCatalog(await mcpCatalog({ q, limit }))
+              return mergeMcpCatalog(parsed.catalog, q, parsed.total).catalog.map((m) => hit(fromMcp(m)))
+            }),
+          ]
+        : []),
       ...(want('template') ? [source('templates', async () => templates({ q, limit }).templates.map((t) => hit(fromTemplate(t))))] : []),
     ]
     const done = await Promise.all(reads)

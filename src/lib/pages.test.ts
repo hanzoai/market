@@ -1,3 +1,4 @@
+import { isPublicAppPath } from '~/lib/catalog'
 import type { AppEntry, McpListing, ShopListing, SkillEntry } from '~/lib/market'
 import {
   appPage,
@@ -217,6 +218,12 @@ describe('listing pages', () => {
     expect(p.links).toEqual([{ label: 'SKILL.md', href: 'https://api.hanzo.ai/.well-known/agent-skills/account_appearance/SKILL.md' }])
     expect(p.facts).toContainEqual(['SHA-256', 'abc'])
     expect(skillPage({ ...skill, sha256: undefined }, 'https://api.hanzo.ai').facts.map(([k]) => k)).not.toContain('SHA-256')
+    const live = skillPage(
+      { name: 'account_avatar', service: 'account', description: 'Avatar.', url: '/.well-known/agent-skills/account_avatar/SKILL.md', digest: 'sha256:def' },
+      'https://api.hanzo.ai',
+    )
+    expect(live.links).toEqual([{ label: 'SKILL.md', href: 'https://api.hanzo.ai/.well-known/agent-skills/account_avatar/SKILL.md' }])
+    expect(live.facts).toContainEqual(['SHA-256', 'sha256:def'])
   })
 
   it('a persona carries its definition when the storefront has one', () => {
@@ -384,6 +391,14 @@ describe('what left the catalog', () => {
     expect(retire(['/', '/apps', '/apps/hanzo/new', '/apps/hanzo/old', '/apps/hanzo/back'], before, now, '2026-10-27')).toEqual([
       { path: '/apps/hanzo/new', to: '/apps', since: '2026-10-27' },
       { path: '/apps/hanzo/old', to: '/apps', since: '2026-10-01' },
+      { path: '/skills/gone', to: '/skills', since: '2026-10-03' },
+    ])
+    // With the public-app filter, unrevealed first-party app paths are never written to retired.json.
+    expect(
+      retire(['/', '/apps', '/apps/hanzo/unrevealed-sku', '/apps/hanzo/dev', '/apps/acme/old'], before, new Set(['/', '/apps']), '2026-12-11', isPublicAppPath),
+    ).toEqual([
+      { path: '/apps/acme/old', to: '/apps', since: '2026-12-11' },
+      { path: '/apps/hanzo/dev', to: '/apps', since: '2026-12-11' },
       { path: '/skills/gone', to: '/skills', since: '2026-10-03' },
     ])
   })

@@ -10,6 +10,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 import { GATEWAY } from '~/lib/api'
+import { isPublicApp, isPublicAppPath } from '~/lib/catalog'
 import { KINDS, type AppEntry, type ShopListing, type SkillIndex } from '~/lib/market'
 import {
   appPage,
@@ -154,9 +155,12 @@ const [sold, built, index, registry, before] = await Promise.all([
 ])
 if (!index.skills.length) throw new Error('the skills index lists no skill: refusing to publish an empty shelf')
 
+const publicApps = built.filter(isPublicApp)
+const publicSold = sold.filter((l) => l.public)
+
 // The storefront's own directory, less what the shop sells: the same rule mergeShop shows it by.
-const ids = new Set(sold.map((l) => l.id))
-const tools = new Set(sold.map((l) => `${l.kind}:${l.tool.toLowerCase()}`))
+const ids = new Set(publicSold.map((l) => l.id))
+const tools = new Set(publicSold.map((l) => `${l.kind}:${l.tool.toLowerCase()}`))
 const directory = DEFAULT_LISTINGS.filter((d) => !ids.has(d.id) && !tools.has(`${d.kind}:${d.tool.toLowerCase()}`))
 
 const defined = new Map(
@@ -166,10 +170,10 @@ const defined = new Map(
 )
 
 const drafted: Page[] = [
-  ...sold.map(shopPage),
+  ...publicSold.map(shopPage),
   ...directory.map(directoryPage),
   ...PERSONAS.map((p) => personaPage(p, defined.get(p.slug) ?? '')),
-  ...built.map(appPage),
+  ...publicApps.map(appPage),
   ...index.skills.map((s) => skillPage(s, index.base_url ?? GATEWAY)),
   ...DEFAULT_MCP_CATALOG.map(serverPage),
   ...TEMPLATES.map(templatePage),
@@ -202,7 +206,13 @@ const shelves = KINDS.map((k) => shelf(k, listings.filter((p) => p.kind === k), 
 const home = front(shelves)
 const pages = [home, ...shelves, ...listings, ...PRIVATE.map(hidden)]
 
-const retired = retire(before.listed, before.retired, new Set(pages.map((p) => p.path)), new Date().toISOString().slice(0, 10))
+const retired = retire(
+  before.listed,
+  before.retired,
+  new Set(pages.map((p) => p.path)),
+  new Date().toISOString().slice(0, 10),
+  isPublicAppPath,
+)
 
 const writes: [string, string][] = [
   ...pages.flatMap((p): [string, string][] => [

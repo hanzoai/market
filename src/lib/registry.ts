@@ -944,16 +944,21 @@ function matchesQuery(fields: (string | undefined)[], q: string): boolean {
  * backend database only has the initial seed rows.
  */
 export function mergeShop(remote: Shop | null, q: string, kind: Kind | ''): Shop {
-  const baseListings = remote?.listings ?? []
+  const baseListings = Array.isArray(remote?.listings) ? remote.listings : []
   const seenIds = new Set(baseListings.map((l) => l.id))
   const seenTools = new Set(baseListings.map((l) => `${l.kind}:${l.tool.toLowerCase()}`))
+  const remoteFacets = remote?.facets
 
   const extrasForFacets = DEFAULT_LISTINGS.filter(
     (d) => !seenIds.has(d.id) && !seenTools.has(`${d.kind}:${d.tool.toLowerCase()}`),
   )
 
-  const facetKind: Partial<Record<Kind, number>> = { ...remote?.facets.kind }
+  const facetKind: Partial<Record<Kind, number>> = { ...remoteFacets?.kind }
   for (const d of extrasForFacets) {
+    // When remote is filtered by a specific kind, remote.listings omits other kinds
+    // even though remote.facets.kind already counts them; avoid double-counting canonical
+    // shop listings (ids without the static lst_<kind>_ prefix) for non-selected kinds.
+    if (remote && kind && d.kind !== kind && !d.id.startsWith(`lst_${d.kind}_`) && !d.id.startsWith('lst_cap_')) continue
     if (matchesQuery([d.title, d.description, d.category, d.tool, d.publisherOrg], q)) {
       facetKind[d.kind] = (facetKind[d.kind] ?? 0) + 1
     }
@@ -966,16 +971,17 @@ export function mergeShop(remote: Shop | null, q: string, kind: Kind | ''): Shop
   )
 
   const merged = [...baseListings, ...filteredExtras]
-  const total = (remote?.total ?? baseListings.length) + filteredExtras.length
+  const baseTotal = typeof remote?.total === 'number' && Number.isFinite(remote.total) ? remote.total : baseListings.length
+  const total = baseTotal + filteredExtras.length
 
   return {
     listings: merged,
     total,
     facets: {
       kind: facetKind,
-      category: remote?.facets.category ?? {},
-      price: remote?.facets.price ?? {},
-      rating: remote?.facets.rating ?? {},
+      category: remoteFacets?.category ?? {},
+      price: remoteFacets?.price ?? {},
+      rating: remoteFacets?.rating ?? {},
     },
   }
 }
@@ -989,16 +995,18 @@ export function findDefaultListing(id: string): ShopListing | undefined {
  * Merges `/v1/tool/catalog` results with the open-source MCP & Connector catalog
  * so both signed-out and signed-in visitors can browse all MCP servers & connectors.
  */
-export function mergeMcpCatalog(remote: McpListing[], q: string): { catalog: McpListing[]; total: number } {
+export function mergeMcpCatalog(remote: McpListing[], q: string, remoteTotal?: number): { catalog: McpListing[]; total: number; added: number } {
   const seen = new Set(remote.map((m) => m.id.toLowerCase()))
   const seenNames = new Set(remote.map((m) => m.name.toLowerCase()))
   const extras = DEFAULT_MCP_CATALOG.filter(
-    (m) => !seen.has(m.id.toLowerCase()) && !seenNames.has(m.name.toLowerCase()),
+    (m) =>
+      !seen.has(m.id.toLowerCase()) &&
+      !seenNames.has(m.name.toLowerCase()) &&
+      matchesQuery([m.title, m.name, m.description, m.vendor, m.id], q),
   )
-  const combined = [...remote, ...extras].filter((m) =>
-    matchesQuery([m.title, m.name, m.description, m.vendor, m.id], q),
-  )
-  return { catalog: combined, total: combined.length }
+  const combined = [...remote, ...extras]
+  const baseTotal = typeof remoteTotal === 'number' && Number.isFinite(remoteTotal) && remoteTotal >= remote.length ? remoteTotal : remote.length
+  return { catalog: combined, total: baseTotal + extras.length, added: extras.length }
 }
 
 /** Finds an MCP server or connector in the static OSS catalog by ID or name. */
