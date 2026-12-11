@@ -7,6 +7,7 @@ import { fromApp, fromListing, fromMcp, fromPersona, fromSkill, fromTemplate, se
 import { facts as expertFacts } from '~/lib/expert'
 import type { AppEntry, CapabilitySpec, McpListing, Reputation, ShopListing, SkillEntry } from '~/lib/market'
 import { free } from '~/lib/money'
+import { metered } from '~/lib/pay'
 import { findPersona, personaSummary } from '~/lib/personas'
 import { TEMPLATES } from '~/lib/templates'
 
@@ -45,7 +46,7 @@ export function docs(at: string | undefined): string | null {
 }
 
 export function listingDetail(l: ShopListing): Detail {
-  const installable = l.kind === 'tool' || l.kind === 'capability'
+  const installable = metered(l.kind)
   const get: Get = installable && free(l.price) ? { how: 'install', tool: l.tool } : { how: 'checkout', listing: l.id, hire: !installable }
   const item = fromListing(l)
   const cap = l.capability

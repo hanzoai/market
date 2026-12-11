@@ -16,9 +16,11 @@ import { lost as unanswered, notServed } from '~/lib/http'
 import { inflight, words } from '~/lib/job'
 import { clearance, hire, install, shopListing, underway, wallets, type Attempt, type ClearIn, type Clearance, type Job, type ShopListing, type Wallet } from '~/lib/market'
 import { dollars, each, free, usd } from '~/lib/money'
+import { metered } from '~/lib/pay'
 import { nonce, onHanzo } from '~/lib/x402'
 import { useRead, useRun, type Read } from '~/lib/read'
 import { Gate } from '~/gate'
+import { Paid } from '~/pages/paying'
 import { useSession } from '~/session'
 import { Act, Choice, Failed, Field, Go, Mark, Nothing, Page, Panel, Pending, Refusal, Section, Stages, Words } from '~/ui'
 
@@ -46,7 +48,7 @@ function Inner() {
     )
   }
   if (!listing.it) return <Nothing says="Loading…" />
-  return listing.it.kind === 'tool' ? <PerCall listing={listing.it} /> : <Hire key={listing.it.id} listing={listing.it} />
+  return metered(listing.it.kind) ? <PerCall listing={listing.it} /> : <Hire key={listing.it.id} listing={listing.it} />
 }
 
 /** A platform tool: installed for the org, and each call settles over x402. */
@@ -64,6 +66,7 @@ function PerCall({ listing }: { listing: ShopListing }) {
           { label: '2 Pay per call', stage: done ? 'current' : 'todo' },
         ]}
       />
+      <Paid way={priced ? 'call' : 'free'} />
       <Section title="Payment" says="Nothing is charged now. Each call your organization makes settles over x402 and returns a receipt.">
         {done ? (
           <Panel>
@@ -246,6 +249,7 @@ function Hire({ listing }: { listing: ShopListing }) {
           { label: '3 Job opened', stage: 'todo' },
         ]}
       />
+      <Paid way="escrow" />
 
       <Section title="The job" says="The amount is set aside in your wallet when the job opens, and paid to the seller only when you release it after delivery. If the job ends unpaid, it comes back.">
         <Panel gap="$4">

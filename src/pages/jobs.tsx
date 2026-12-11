@@ -13,11 +13,12 @@ import { notServed } from '~/lib/http'
 import { acts, inflight, rateable, side, stages, words } from '~/lib/job'
 import { actOnJob, job as getJob, jobs, rate, type Job, type JobAct } from '~/lib/market'
 import { usd } from '~/lib/money'
+import { jobTx } from '~/lib/pay'
 import { useRead, useRun } from '~/lib/read'
 import { Gate } from '~/gate'
 import { SellNav } from '~/pages/setup'
 import { useSession } from '~/session'
-import { Act, Choice, Failed, Field, List, Mark, Nothing, Page, Panel, Pending, Refusal, Row, Section, Stages, Words } from '~/ui'
+import { Act, Choice, Failed, Field, Go, List, Mark, Nothing, Page, Panel, Pending, Refusal, Row, Section, Stages, Words } from '~/ui'
 
 const tone = (j: Job) => (j.ending || j.status === 'open' || inflight(j) ? 'quiet' : j.status === 'released' ? 'up' : j.status === 'disputed' ? 'act' : 'moving')
 
@@ -123,6 +124,7 @@ function Shown({ j, onChange }: { j: Job; onChange: (j: Job) => void }) {
   const session = useSession()
   const role = side(j, session.org)
   const can = role ? acts(j, role) : []
+  const tx = jobTx(j)
 
   return (
     <Page eyebrow="Job" title={j.title} says={words(j)}>
@@ -174,6 +176,7 @@ function Shown({ j, onChange }: { j: Job; onChange: (j: Job) => void }) {
             <Fact k="Contract" v={j.escrow.contract || 'none: the rail’s own ledger'} />
             {j.escrow.payTo ? <Fact k="Pays" v={j.escrow.payTo} /> : null}
             {j.escrow.txHash ? <Fact k="Paid" v={j.escrow.txHash} /> : null}
+            {tx ? <Go to={tx}>View on the Hanzo Network explorer</Go> : null}
             {j.clearance ? <Fact k="Clearance" v={j.clearance} /> : null}
             {j.attempt ? <Fact k="Attempt" v={j.attempt} /> : null}
             {j.deadline ? <Fact k="Deliver by" v={new Date(j.deadline * 1000).toISOString().slice(0, 10)} /> : null}

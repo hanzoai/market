@@ -14,9 +14,11 @@ import { pull } from '~/lib/github'
 import { needsSession, notServed } from '~/lib/http'
 import { connect, github, GITHUB } from '~/lib/linked'
 import { apps, connectMcp, install, mcpListing, ownListings, shopListing, skillDoc, skills, updateListing, type Listing, type Reputation } from '~/lib/market'
+import { ways } from '~/lib/pay'
 import { findDefaultListing, findDefaultMcp } from '~/lib/registry'
 import { useRead, useRun, type Read } from '~/lib/read'
 import { Chip, Verified } from '~/pages/experts'
+import { Paying, Ways } from '~/pages/paying'
 import { Record, Strengths } from '~/pages/standing'
 import { useSession } from '~/session'
 import { Act, Code, Column, Count, Eyebrow, Failed, Go, Mark, Nothing, Panel, Pending, Refusal, Section } from '~/ui'
@@ -282,6 +284,7 @@ function Person({ d, expert }: { d: Detail; expert: Profile }) {
             <Text fontSize="$6" fontWeight="600" color="$ink" data-fees="">
               {fees(expert).join(' · ')}
             </Text>
+            <Ways of={ways(d.get)} />
             {listing ? (
               <Act loud onPress={() => go(`/checkout/${encodeURIComponent(listing)}`)}>
                 Book
@@ -306,6 +309,8 @@ function Person({ d, expert }: { d: Detail; expert: Profile }) {
       <Section title="Reputation">
         <Rep d={d} />
       </Section>
+
+      <Paying marked={ways(d.get)} />
     </Column>
   )
 }
@@ -332,6 +337,7 @@ function Shown({ d }: { d: Detail }) {
             <Text fontSize="$6" fontWeight="600" color="$ink">
               {d.item.price ?? 'Free'}
             </Text>
+            <Ways of={ways(d.get)} />
             <Obtain d={d} />
           </Panel>
           <Panel gap="$2">
@@ -394,6 +400,8 @@ function Shown({ d }: { d: Detail }) {
       <Section title="Reputation">
         <Rep d={d} />
       </Section>
+
+      <Paying marked={ways(d.get)} />
 
       <Section title="Use it" says="The same action from the docs, a terminal, or an agent.">
         <XStack gap="$2" flexWrap="wrap">

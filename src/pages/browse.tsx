@@ -15,6 +15,7 @@ import { templates } from '~/lib/templates'
 import { useRead, useRun } from '~/lib/read'
 import { useSession } from '~/session'
 import { ExpertCard } from '~/pages/experts'
+import { Paying } from '~/pages/paying'
 import { Act, Column, Eyebrow, Failed, Go, Nothing, Panel, Refusal, Find } from '~/ui'
 
 /** Cards drawn per page, and asked of a server at a time. */
@@ -192,6 +193,7 @@ export function Browse({ kind }: { kind?: Kind }) {
           </XStack>
         ) : null}
         <Refusal says={reading.failed} />
+        {type ? null : <Paying />}
         <Panel gap="$3">
           <XStack justify="space-between" items="center" flexWrap="wrap" gap="$4">
             <YStack gap="$1" flex={1} minW={260}>

@@ -11,11 +11,12 @@ import { floor, JOBS, lead, RECEIPTS, setAside, split } from '~/lib/earnings'
 import { words } from '~/lib/job'
 import { jobs, seller, settlements, statementPdf, taxInbox, type Statement } from '~/lib/market'
 import { cents, usd } from '~/lib/money'
+import { receiptTx } from '~/lib/pay'
 import { useRead, type Read } from '~/lib/read'
 import { Gate } from '~/gate'
 import { SellNav } from '~/pages/setup'
 import { useSession } from '~/session'
-import { Act, Choice, Count, Failed, Mark, Nothing, Page, Pending, Refusal, Row, Section } from '~/ui'
+import { Act, Choice, Count, Failed, Go, Mark, Nothing, Page, Pending, Refusal, Row, Section } from '~/ui'
 
 export function Earnings() {
   return (
@@ -64,20 +65,24 @@ function Inner() {
                 {`The newest ${paid.it.length.toLocaleString('en-US')} payments. The platform lists no more than that, so the figures above from them are floors.`}
               </Text>
             ) : null}
-            {paid.it.map((r) => (
-              <Row key={r.id}>
-                <Text fontSize="$2" color="$ink" flex={1} numberOfLines={1}>
-                  {r.resource}
-                </Text>
-                <Text fontSize="$2" color="$soft">
-                  {r.payer}
-                </Text>
-                <Text fontSize="$2" color="$ink">
-                  {usd(r.amount)}
-                </Text>
-                <Mark tone="up" says={r.settledVia === 'chain' ? 'On chain' : 'Ledger'} />
-              </Row>
-            ))}
+            {paid.it.map((r) => {
+              const tx = receiptTx(r)
+              return (
+                <Row key={r.id}>
+                  <Text fontSize="$2" color="$ink" flex={1} numberOfLines={1}>
+                    {r.resource}
+                  </Text>
+                  <Text fontSize="$2" color="$soft">
+                    {r.payer}
+                  </Text>
+                  <Text fontSize="$2" color="$ink">
+                    {usd(r.amount)}
+                  </Text>
+                  <Mark tone="up" says={r.settledVia === 'chain' ? 'On chain' : 'Ledger'} />
+                  {tx ? <Go to={tx}>Explorer</Go> : null}
+                </Row>
+              )
+            })}
           </YStack>
         )}
       </Section>
