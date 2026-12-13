@@ -26,6 +26,12 @@ test:
 site:
   slug: hanzo-market
   dir: dist
-  # No build: the gate builds the export, and hanzoai/ci carries the bytes it
-  # tested to the publish job instead of that job installing and building again.
+  # The publish job runs no test gate, so it builds the export itself.
+  build: |
+    command -v bun >/dev/null 2>&1 || curl -fsSL https://bun.sh/install | bash
+    export PATH="$HOME/.bun/bin:$PATH"
+    bun install --frozen-lockfile
+    bun run build
+    test -s dist/index.html
+    test -s dist/404.html
   on: [main]
