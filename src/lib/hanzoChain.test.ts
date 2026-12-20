@@ -1,35 +1,37 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import {
-  buildDepositMeteringCreditTx,
+  buildBuyAssetTx,
+  buildDepositCreditTx,
   buildPurchaseLicenseTx,
-  buildRegisterBankTx,
-  buildTransferBankOwnershipTx,
+  buildRegisterAssetTx,
+  buildTransferOwnershipTx,
   buildWithdrawTx,
   buildWithdrawUnusedCreditTx,
   classifyCollectionCategory,
-  configuredHmemMarketAddress,
+  configuredMarketAddress,
   connectWallet,
   decodeAddress,
-  decodeBankTuple,
+  decodeAssetTuple,
   decodeBool,
   decodeBytes32,
   decodeStringAt,
   decodeUint256,
   encodeAddress,
-  encodeBankCountCall,
-  encodeBankIdAtCall,
+  encodeAssetCountCall,
+  encodeAssetIdAtCall,
+  encodeBuyAssetCall,
   encodeBytes32,
   encodeClaimableCall,
-  encodeDepositMeteringCreditCall,
-  encodeGetBankCall,
+  encodeCreditBalanceCall,
+  encodeDepositCreditCall,
+  encodeGetAssetCall,
   encodeHasAccessCall,
   encodeHasLicenseCall,
-  encodeMeteringBalanceCall,
   encodePurchaseLicenseCall,
-  encodeRegisterBankCall,
+  encodeRegisterAssetCall,
   encodeString,
-  encodeTransferBankOwnershipCall,
+  encodeTransferOwnershipCall,
   encodeUint256,
   encodeWithdrawCall,
   encodeWithdrawUnusedCreditCall,
@@ -47,23 +49,25 @@ import {
   HANZO_MEMORY_API_URL,
   HANZO_RPC_URL,
   HMEM_MAGIC,
-  HMEM_SELECTORS,
   isHexAddress,
+  MARKET_ASSET_KINDS,
+  MARKET_SELECTORS,
   mergeMemoryBanks,
   normalizeAddress,
   normalizeBytes32,
   normalizeQualificationStatus,
   parseAiToWei,
-  readAllOnChainBanks,
-  readBank,
-  readBankCount,
-  readBankIdAt,
+  readAllOnChainAssets,
+  readAllOnChainHmemAssets,
+  readAsset,
+  readAssetCount,
+  readAssetIdAt,
   readChainCollections,
   readClaimable,
+  readCreditBalance,
   readHasAccess,
   readHasLicense,
   readIndexedMemoryBanks,
-  readMeteringBalance,
   sendTransaction,
   sha256Hex,
   shortHex,
@@ -83,35 +87,43 @@ const CONTENT_SHA: HexBytes32 = '0x1234567890abcdef1234567890abcdef1234567890abc
 const MODEL_SHA: HexBytes32 = '0xfedcba0987654321fedcba0987654321fedcba0987654321fedcba0987654321'
 const DECONTAM_SHA: HexBytes32 = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 
-function encodeMockBankTuple(args: {
+function encodeMockAssetTuple(args: {
   creator: string
+  owner?: string
+  assetKind?: string
   contentSha256: string
-  baseModelSha256: string
+  parentSha256: string
   namespace: string
   metadataUri: string
   pricePerCallWei: bigint
   licensePriceWei: bigint
+  salePriceWei?: bigint
   nodeShareBps: number
   protocolFeeBps: number
-  totalSettledCalls: bigint
+  royaltyBps?: number
+  totalSettledUnits: bigint
 }): HexString {
   const nsEncoded = encodeString(args.namespace)
   const uriEncoded = encodeString(args.metadataUri)
-  const nsRelOffset = 10 * 32
+  const nsRelOffset = 14 * 32
   const uriRelOffset = nsRelOffset + nsEncoded.length / 2
   return (
     '0x' +
     encodeUint256(32) +
     encodeAddress(args.creator) +
+    encodeAddress(args.owner ?? args.creator) +
+    encodeBytes32(args.assetKind ?? MARKET_ASSET_KINDS.hmem) +
     encodeBytes32(args.contentSha256) +
-    encodeBytes32(args.baseModelSha256) +
+    encodeBytes32(args.parentSha256) +
     encodeUint256(nsRelOffset) +
     encodeUint256(uriRelOffset) +
     encodeUint256(args.pricePerCallWei) +
     encodeUint256(args.licensePriceWei) +
+    encodeUint256(args.salePriceWei ?? 0n) +
     encodeUint256(args.nodeShareBps) +
     encodeUint256(args.protocolFeeBps) +
-    encodeUint256(args.totalSettledCalls) +
+    encodeUint256(args.royaltyBps ?? 0) +
+    encodeUint256(args.totalSettledUnits) +
     nsEncoded +
     uriEncoded
   ) as HexString
@@ -131,7 +143,7 @@ function makeHmemBytes(payload: Uint8Array, opts: { magic?: string; version?: nu
   return buf
 }
 
-describe('Hanzo L1 endpoints and HmemMarket.sol selectors', () => {
+describe('Hanzo L1 endpoints and unified Market.sol selectors', () => {
   it('uses canonical Hanzo L1 chain 36963 URLs with zero /ext/ paths or Lux branding', () => {
     expect(HANZO_CHAIN_ID).toBe(36963)
     expect(HANZO_CHAIN_ID_HEX).toBe('0x9063')
@@ -156,23 +168,24 @@ describe('Hanzo L1 endpoints and HmemMarket.sol selectors', () => {
     expect(explorerTxUrl(CONTENT_SHA)).toBe(`https://explore.hanzo.ai/tx/${CONTENT_SHA}`)
     expect(shortHex(ALICE)).toBe('0xaaaaaa…aaaa')
     expect(shortHex('0x1234')).toBe('0x1234')
-    expect(configuredHmemMarketAddress()).toBeNull()
+    expect(configuredMarketAddress()).toBeNull()
   })
 
-  it('matches exact verified HmemMarket.sol (52b15273) selectors', () => {
-    expect(HMEM_SELECTORS).toEqual({
-      bankCount: '0xf879eb57',
-      bankIdAt: '0xcf7b91b0',
-      getBank: '0xc3b95b1b',
+  it('matches exact verified unified Market.sol (b0840e70) selectors', () => {
+    expect(MARKET_SELECTORS).toEqual({
+      assetCount: '0xeafe7a74',
+      assetIdAt: '0x976057c1',
+      getAsset: '0xeac8f5b8',
       hasAccess: '0xced14198',
       hasLicense: '0x4b997fa2',
-      meteringBalance: '0x19b862ca',
+      creditBalance: '0x18b127fd',
       claimable: '0x402914f5',
-      registerBank: '0xec8bbb01',
+      registerAsset: '0x7f342310',
+      buyAsset: '0x110d35b8',
       purchaseLicense: '0xc8a028a8',
-      depositMeteringCredit: '0x6597c522',
+      depositCredit: '0x61f5151d',
       withdrawUnusedCredit: '0x0804da9c',
-      transferBankOwnership: '0xdd033698',
+      transferOwnership: '0x29507f73',
       withdraw: '0x3ccfd60b',
     })
   })
@@ -200,44 +213,55 @@ describe('Pure ABI encoding and decoding', () => {
     expect(() => decodeStringAt(`0x${encodeUint256(64n)}`, 0)).toThrow()
   })
 
-  it('encodes every HmemMarket.sol read & write call with exact selectors and payloads', () => {
-    expect(encodeBankCountCall()).toBe('0xf879eb57')
-    expect(encodeBankIdAtCall(2)).toBe(`0xcf7b91b0${encodeUint256(2)}`)
-    expect(encodeGetBankCall(99n)).toBe(`0xc3b95b1b${encodeUint256(99n)}`)
+  it('encodes every unified Market.sol read & write call with exact selectors and payloads', () => {
+    expect(encodeAssetCountCall()).toBe('0xeafe7a74')
+    expect(encodeAssetIdAtCall(2)).toBe(`0x976057c1${encodeUint256(2)}`)
+    expect(encodeGetAssetCall(99n)).toBe(`0xeac8f5b8${encodeUint256(99n)}`)
     expect(encodeHasAccessCall(99n, ALICE)).toBe(`0xced14198${encodeUint256(99n)}${encodeAddress(ALICE)}`)
     expect(encodeHasLicenseCall(99n, ALICE)).toBe(`0x4b997fa2${encodeUint256(99n)}${encodeAddress(ALICE)}`)
-    expect(encodeMeteringBalanceCall(99n, ALICE)).toBe(`0x19b862ca${encodeUint256(99n)}${encodeAddress(ALICE)}`)
+    expect(encodeCreditBalanceCall(99n, ALICE)).toBe(`0x18b127fd${encodeUint256(99n)}${encodeAddress(ALICE)}`)
     expect(encodeClaimableCall(ALICE)).toBe(`0x402914f5${encodeAddress(ALICE)}`)
+    expect(encodeBuyAssetCall(7n)).toBe(`0x110d35b8${encodeUint256(7n)}`)
     expect(encodePurchaseLicenseCall(7n)).toBe(`0xc8a028a8${encodeUint256(7n)}`)
-    expect(encodeDepositMeteringCreditCall(7n)).toBe(`0x6597c522${encodeUint256(7n)}`)
+    expect(encodeDepositCreditCall(7n)).toBe(`0x61f5151d${encodeUint256(7n)}`)
     expect(encodeWithdrawUnusedCreditCall(7n, 500n)).toBe(`0x0804da9c${encodeUint256(7n)}${encodeUint256(500n)}`)
-    expect(encodeTransferBankOwnershipCall(7n, BOB)).toBe(`0xdd033698${encodeUint256(7n)}${encodeAddress(BOB)}`)
+    expect(encodeTransferOwnershipCall(7n, BOB)).toBe(`0x29507f73${encodeUint256(7n)}${encodeAddress(BOB)}`)
     expect(encodeWithdrawCall()).toBe('0x3ccfd60b')
 
-    const reg = encodeRegisterBankCall({
+    const reg = encodeRegisterAssetCall({
+      assetKind: MARKET_ASSET_KINDS.hmem,
       contentSha256: CONTENT_SHA,
-      baseModelSha256: MODEL_SHA,
+      parentSha256: MODEL_SHA,
+      namespace: 'science.physics',
       metadataUri: 'ipfs://bafybeihmem',
       pricePerCallWei: 1_000_000_000_000_000n,
       licensePriceWei: 1_000_000_000_000_000_000n,
+      salePriceWei: 10_000_000_000_000_000_000n,
       nodeShareBps: 1500,
       protocolFeeBps: 500,
+      royaltyBps: 500,
     })
-    expect(reg.startsWith('0xec8bbb01')).toBe(true)
+    expect(reg.startsWith('0x7f342310')).toBe(true)
     const argsHex = `0x${reg.slice(10)}`
-    expect(decodeBytes32(argsHex, 0)).toBe(CONTENT_SHA)
-    expect(decodeBytes32(argsHex, 1)).toBe(MODEL_SHA)
-    expect(decodeUint256(argsHex, 2)).toBe(224n)
-    expect(decodeUint256(argsHex, 3)).toBe(1_000_000_000_000_000n)
-    expect(decodeUint256(argsHex, 4)).toBe(1_000_000_000_000_000_000n)
-    expect(decodeUint256(argsHex, 5)).toBe(1500n)
-    expect(decodeUint256(argsHex, 6)).toBe(500n)
-    expect(decodeStringAt(argsHex, 224)).toBe('ipfs://bafybeihmem')
+    expect(decodeBytes32(argsHex, 0)).toBe(MARKET_ASSET_KINDS.hmem)
+    expect(decodeBytes32(argsHex, 1)).toBe(CONTENT_SHA)
+    expect(decodeBytes32(argsHex, 2)).toBe(MODEL_SHA)
+    expect(decodeUint256(argsHex, 3)).toBe(352n)
+    const uriOffset = Number(decodeUint256(argsHex, 4))
+    expect(decodeUint256(argsHex, 5)).toBe(1_000_000_000_000_000n)
+    expect(decodeUint256(argsHex, 6)).toBe(1_000_000_000_000_000_000n)
+    expect(decodeUint256(argsHex, 7)).toBe(10_000_000_000_000_000_000n)
+    expect(decodeUint256(argsHex, 8)).toBe(1500n)
+    expect(decodeUint256(argsHex, 9)).toBe(500n)
+    expect(decodeUint256(argsHex, 10)).toBe(500n)
+    expect(decodeStringAt(argsHex, 352)).toBe('science.physics')
+    expect(decodeStringAt(argsHex, uriOffset)).toBe('ipfs://bafybeihmem')
 
     expect(() =>
-      encodeRegisterBankCall({
+      encodeRegisterAssetCall({
         contentSha256: ZERO_BYTES32,
-        baseModelSha256: MODEL_SHA,
+        parentSha256: MODEL_SHA,
+        namespace: 'public',
         metadataUri: '',
         pricePerCallWei: 0n,
         licensePriceWei: 0n,
@@ -246,9 +270,10 @@ describe('Pure ABI encoding and decoding', () => {
       }),
     ).toThrow()
     expect(() =>
-      encodeRegisterBankCall({
+      encodeRegisterAssetCall({
         contentSha256: CONTENT_SHA,
-        baseModelSha256: MODEL_SHA,
+        parentSha256: MODEL_SHA,
+        namespace: 'public',
         metadataUri: '',
         pricePerCallWei: 0n,
         licensePriceWei: 0n,
@@ -257,35 +282,43 @@ describe('Pure ABI encoding and decoding', () => {
       }),
     ).toThrow()
     expect(() => encodeWithdrawUnusedCreditCall(1n, 0n)).toThrow()
-    expect(() => encodeTransferBankOwnershipCall(1n, ZERO_ADDRESS)).toThrow()
+    expect(() => encodeTransferOwnershipCall(1n, ZERO_ADDRESS)).toThrow()
   })
 
-  it('decodes getBank(uint256) return tuple faithfully', () => {
-    const encoded = encodeMockBankTuple({
+  it('decodes getAsset(uint256) return tuple faithfully', () => {
+    const encoded = encodeMockAssetTuple({
       creator: ALICE,
+      owner: BOB,
+      assetKind: MARKET_ASSET_KINDS.hmem,
       contentSha256: CONTENT_SHA,
-      baseModelSha256: MODEL_SHA,
+      parentSha256: MODEL_SHA,
       namespace: 'science.physics',
       metadataUri: 'https://api.hanzo.ai/v1/memory/banks/quantum-v1',
       pricePerCallWei: 250_000_000_000_000n,
       licensePriceWei: 5_000_000_000_000_000_000n,
+      salePriceWei: 25_000_000_000_000_000_000n,
       nodeShareBps: 1500,
       protocolFeeBps: 500,
-      totalSettledCalls: 128n,
+      royaltyBps: 500,
+      totalSettledUnits: 128n,
     })
-    const bank = decodeBankTuple(encoded, 77n)
-    expect(bank.bankId).toBe(77n)
-    expect(bank.creator).toBe(ALICE)
-    expect(bank.contentSha256).toBe(CONTENT_SHA)
-    expect(bank.baseModelSha256).toBe(MODEL_SHA)
-    expect(bank.namespace).toBe('science.physics')
-    expect(bank.metadataUri).toBe('https://api.hanzo.ai/v1/memory/banks/quantum-v1')
-    expect(bank.pricePerCallWei).toBe(250_000_000_000_000n)
-    expect(bank.licensePriceWei).toBe(5_000_000_000_000_000_000n)
-    expect(bank.nodeShareBps).toBe(1500)
-    expect(bank.protocolFeeBps).toBe(500)
-    expect(bank.totalSettledCalls).toBe(128n)
-    expect(() => decodeBankTuple('0x1234', 1n)).toThrow()
+    const asset = decodeAssetTuple(encoded, 77n)
+    expect(asset.assetId).toBe(77n)
+    expect(asset.creator).toBe(ALICE)
+    expect(asset.owner).toBe(BOB)
+    expect(asset.assetKind).toBe(MARKET_ASSET_KINDS.hmem)
+    expect(asset.contentSha256).toBe(CONTENT_SHA)
+    expect(asset.parentSha256).toBe(MODEL_SHA)
+    expect(asset.namespace).toBe('science.physics')
+    expect(asset.metadataUri).toBe('https://api.hanzo.ai/v1/memory/banks/quantum-v1')
+    expect(asset.pricePerCallWei).toBe(250_000_000_000_000n)
+    expect(asset.licensePriceWei).toBe(5_000_000_000_000_000_000n)
+    expect(asset.salePriceWei).toBe(25_000_000_000_000_000_000n)
+    expect(asset.nodeShareBps).toBe(1500)
+    expect(asset.protocolFeeBps).toBe(500)
+    expect(asset.royaltyBps).toBe(500)
+    expect(asset.totalSettledUnits).toBe(128n)
+    expect(() => decodeAssetTuple('0x1234', 1n)).toThrow()
   })
 })
 
@@ -360,18 +393,18 @@ describe('$AI formatting and .hmem header validation', () => {
 })
 
 describe('Mock Hanzo L1 RPC, /v1/memory/banks, and Indexer Collections', () => {
-  it('reads readHasAccess, readHasLicense, readMeteringBalance, readClaimable, and enumerates banks via mock RPC', async () => {
-    const bankTuple = encodeMockBankTuple({
+  it('reads readHasAccess, readHasLicense, readCreditBalance, readClaimable, and enumerates assets via mock RPC', async () => {
+    const assetTuple = encodeMockAssetTuple({
       creator: ALICE,
       contentSha256: CONTENT_SHA,
-      baseModelSha256: MODEL_SHA,
+      parentSha256: MODEL_SHA,
       namespace: 'coding.swe',
       metadataUri: 'https://api.hanzo.ai/v1/memory/banks/swe-v1',
       pricePerCallWei: 100n,
       licensePriceWei: 10_000n,
       nodeShareBps: 1500,
       protocolFeeBps: 500,
-      totalSettledCalls: 5n,
+      totalSettledUnits: 5n,
     })
 
     const calls: { url: string; data: string }[] = []
@@ -383,13 +416,13 @@ describe('Mock Hanzo L1 RPC, /v1/memory/banks, and Indexer Collections', () => {
       calls.push({ url: reqUrl, data })
 
       let result: string = `0x${encodeUint256(0n)}`
-      if (data === HMEM_SELECTORS.bankCount) result = `0x${encodeUint256(1n)}`
-      else if (data.startsWith(HMEM_SELECTORS.bankIdAt)) result = `0x${encodeUint256(42n)}`
-      else if (data.startsWith(HMEM_SELECTORS.getBank)) result = bankTuple
-      else if (data.startsWith(HMEM_SELECTORS.hasAccess)) result = `0x${encodeUint256(1n)}`
-      else if (data.startsWith(HMEM_SELECTORS.hasLicense)) result = `0x${encodeUint256(0n)}`
-      else if (data.startsWith(HMEM_SELECTORS.meteringBalance)) result = `0x${encodeUint256(500_000n)}`
-      else if (data.startsWith(HMEM_SELECTORS.claimable)) result = `0x${encodeUint256(999_000_000_000_000_000n)}`
+      if (data === MARKET_SELECTORS.assetCount) result = `0x${encodeUint256(1n)}`
+      else if (data.startsWith(MARKET_SELECTORS.assetIdAt)) result = `0x${encodeUint256(42n)}`
+      else if (data.startsWith(MARKET_SELECTORS.getAsset)) result = assetTuple
+      else if (data.startsWith(MARKET_SELECTORS.hasAccess)) result = `0x${encodeUint256(1n)}`
+      else if (data.startsWith(MARKET_SELECTORS.hasLicense)) result = `0x${encodeUint256(0n)}`
+      else if (data.startsWith(MARKET_SELECTORS.creditBalance)) result = `0x${encodeUint256(500_000n)}`
+      else if (data.startsWith(MARKET_SELECTORS.claimable)) result = `0x${encodeUint256(999_000_000_000_000_000n)}`
 
       return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result }), {
         status: 200,
@@ -397,22 +430,25 @@ describe('Mock Hanzo L1 RPC, /v1/memory/banks, and Indexer Collections', () => {
       })
     }) as unknown as typeof fetch
 
-    expect(await readBankCount(MARKET, { fetchFn })).toBe(1n)
-    expect(await readBankIdAt(MARKET, 0, { fetchFn })).toBe(42n)
-    expect((await readBank(MARKET, 42n, { fetchFn })).namespace).toBe('coding.swe')
+    expect(await readAssetCount(MARKET, { fetchFn })).toBe(1n)
+    expect(await readAssetIdAt(MARKET, 0, { fetchFn })).toBe(42n)
+    expect((await readAsset(MARKET, 42n, { fetchFn })).namespace).toBe('coding.swe')
     expect(await readHasAccess(MARKET, 42n, BOB, { fetchFn })).toBe(true)
     expect(await readHasLicense(MARKET, 42n, BOB, { fetchFn })).toBe(false)
-    expect(await readMeteringBalance(MARKET, 42n, BOB, { fetchFn })).toBe(500_000n)
+    expect(await readCreditBalance(MARKET, 42n, BOB, { fetchFn })).toBe(500_000n)
     expect(await readClaimable(MARKET, ALICE, { fetchFn })).toBe(999_000_000_000_000_000n)
 
-    const all = await readAllOnChainBanks(MARKET, { fetchFn })
+    const all = await readAllOnChainAssets(MARKET, { fetchFn })
     expect(all).toHaveLength(1)
-    expect(all[0].bankId).toBe(42n)
+    expect(all[0].assetId).toBe(42n)
+
+    const hmemOnly = await readAllOnChainHmemAssets(MARKET, { fetchFn })
+    expect(hmemOnly).toHaveLength(1)
 
     const emptyFetch = vi.fn(
       async () => new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: `0x${encodeUint256(0n)}` })),
     ) as unknown as typeof fetch
-    expect(await readAllOnChainBanks(MARKET, { fetchFn: emptyFetch })).toEqual([])
+    expect(await readAllOnChainAssets(MARKET, { fetchFn: emptyFetch })).toEqual([])
 
     for (const c of calls) {
       expect(c.url).toBe('https://api.hanzo.ai/v1/chain/hanzo/rpc')
@@ -421,18 +457,18 @@ describe('Mock Hanzo L1 RPC, /v1/memory/banks, and Indexer Collections', () => {
 
     // Error propagation
     const failHttp = vi.fn(async () => new Response('boom', { status: 503 })) as unknown as typeof fetch
-    await expect(ethCall(MARKET, '0xf879eb57', { fetchFn: failHttp })).rejects.toThrow(/HTTP 503/)
+    await expect(ethCall(MARKET, MARKET_SELECTORS.assetCount, { fetchFn: failHttp })).rejects.toThrow(/HTTP 503/)
 
     const failRpc = vi.fn(
       async () => new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32000, message: 'reverted' } })),
     ) as unknown as typeof fetch
-    await expect(ethCall(MARKET, '0xf879eb57', { fetchFn: failRpc })).rejects.toThrow(/reverted/)
+    await expect(ethCall(MARKET, MARKET_SELECTORS.assetCount, { fetchFn: failRpc })).rejects.toThrow(/reverted/)
 
     const badShape = vi.fn(async () => new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: null }))) as unknown as typeof fetch
-    await expect(ethCall(MARKET, '0xf879eb57', { fetchFn: badShape })).rejects.toThrow(/Malformed/)
+    await expect(ethCall(MARKET, MARKET_SELECTORS.assetCount, { fetchFn: badShape })).rejects.toThrow(/Malformed/)
   })
 
-  it('hydrates /v1/memory/banks and merges with on-chain banks cleanly', async () => {
+  it('hydrates /v1/memory/banks and merges with on-chain assets cleanly', async () => {
     const fetchFn = vi.fn(async () =>
       new Response(
         JSON.stringify({
@@ -467,23 +503,23 @@ describe('Mock Hanzo L1 RPC, /v1/memory/banks, and Indexer Collections', () => {
     const indexed = await readIndexedMemoryBanks({ fetchFn })
     expect(indexed).toHaveLength(2)
 
-    const onChainBank = decodeBankTuple(
-      encodeMockBankTuple({
+    const onChainAsset = decodeAssetTuple(
+      encodeMockAssetTuple({
         creator: ALICE,
         contentSha256: CONTENT_SHA,
-        baseModelSha256: MODEL_SHA,
+        parentSha256: MODEL_SHA,
         namespace: 'coding.swe',
         metadataUri: 'ipfs://swe',
         pricePerCallWei: 100n,
         licensePriceWei: 10_000n,
         nodeShareBps: 1500,
         protocolFeeBps: 500,
-        totalSettledCalls: 7n,
+        totalSettledUnits: 7n,
       }),
       42n,
     )
 
-    const merged = mergeMemoryBanks([onChainBank], indexed)
+    const merged = mergeMemoryBanks([onChainAsset], indexed)
     expect(merged).toHaveLength(2)
     expect(merged[0].source).toBe('both')
     expect(merged[0].title).toBe('Rust Systems SWE Memory')
@@ -493,8 +529,8 @@ describe('Mock Hanzo L1 RPC, /v1/memory/banks, and Indexer Collections', () => {
     expect(merged[1].source).toBe('indexed')
     expect(merged[1].domain).toBe('science.biology')
 
-    // On-chain-only bank with no indexed metadata + array envelope with camelCase keys
-    const onChainOnly = mergeMemoryBanks([onChainBank], [])
+    // On-chain-only asset with no indexed metadata + array envelope with camelCase keys
+    const onChainOnly = mergeMemoryBanks([onChainAsset], [])
     expect(onChainOnly[0].source).toBe('onchain')
     expect(onChainOnly[0].qualificationStatus).toBe('unverified')
 
@@ -583,29 +619,39 @@ describe('Mock Hanzo L1 RPC, /v1/memory/banks, and Indexer Collections', () => {
 
 describe('Wallet transaction builders and EIP-1193 Hanzo L1 (0x9063) switcher', () => {
   it('builds exact tx payloads and switches/adds Hanzo L1 chain 0x9063', async () => {
-    const txReg = buildRegisterBankTx(MARKET, ALICE, {
+    const txReg = buildRegisterAssetTx(MARKET, ALICE, {
+      assetKind: MARKET_ASSET_KINDS.hmem,
       contentSha256: CONTENT_SHA,
-      baseModelSha256: MODEL_SHA,
+      parentSha256: MODEL_SHA,
+      namespace: 'science.physics',
       metadataUri: 'ipfs://bank',
       pricePerCallWei: 10n,
       licensePriceWei: 100n,
+      salePriceWei: 500n,
       nodeShareBps: 1500,
       protocolFeeBps: 500,
+      royaltyBps: 500,
     })
     expect(txReg.chainId).toBe('0x9063')
     expect(txReg.value).toBe('0x0')
-    expect(txReg.data.startsWith(HMEM_SELECTORS.registerBank)).toBe(true)
+    expect(txReg.data.startsWith(MARKET_SELECTORS.registerAsset)).toBe(true)
+
+    const txBuy = buildBuyAssetTx(MARKET, ALICE, 5n, 500n)
+    expect(txBuy.value).toBe('0x1f4')
+    expect(txBuy.data).toBe(encodeBuyAssetCall(5n))
+    expect(() => buildBuyAssetTx(MARKET, ALICE, 5n, 0n)).toThrow()
 
     const txLic = buildPurchaseLicenseTx(MARKET, ALICE, 5n, 255n)
     expect(txLic.value).toBe('0xff')
     expect(txLic.data).toBe(encodePurchaseLicenseCall(5n))
 
-    const txDep = buildDepositMeteringCreditTx(MARKET, ALICE, 5n, 16n)
+    const txDep = buildDepositCreditTx(MARKET, ALICE, 5n, 16n)
     expect(txDep.value).toBe('0x10')
-    expect(() => buildDepositMeteringCreditTx(MARKET, ALICE, 5n, 0n)).toThrow()
+    expect(txDep.data).toBe(encodeDepositCreditCall(5n))
+    expect(() => buildDepositCreditTx(MARKET, ALICE, 5n, 0n)).toThrow()
 
     expect(buildWithdrawUnusedCreditTx(MARKET, ALICE, 5n, 16n).data).toBe(encodeWithdrawUnusedCreditCall(5n, 16n))
-    expect(buildTransferBankOwnershipTx(MARKET, ALICE, 5n, BOB).data).toBe(encodeTransferBankOwnershipCall(5n, BOB))
+    expect(buildTransferOwnershipTx(MARKET, ALICE, 5n, BOB).data).toBe(encodeTransferOwnershipCall(5n, BOB))
     expect(buildWithdrawTx(MARKET, ALICE).data).toBe('0x3ccfd60b')
 
     const methods: string[] = []

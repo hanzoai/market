@@ -1,5 +1,5 @@
 // Live On-Chain Programmable Memory Banks (.hmem) on Hanzo L1 (chainID 36963, $AI).
-// Reads directly from HmemMarket.sol via https://api.hanzo.ai/v1/chain/hanzo/rpc
+// Reads directly from unified Market.sol via https://api.hanzo.ai/v1/chain/hanzo/rpc
 // and hydrates domain/provenance metadata from /v1/memory/banks. Zero fake banks,
 // zero fake $AI volumes, zero USD/fiat rails.
 
@@ -9,12 +9,13 @@ import { useSearchParams } from 'react-router'
 
 import { GATEWAY } from '~/lib/api'
 import {
-  buildDepositMeteringCreditTx,
+  buildBuyAssetTx,
+  buildDepositCreditTx,
   buildPurchaseLicenseTx,
-  buildRegisterBankTx,
+  buildRegisterAssetTx,
   buildWithdrawTx,
   buildWithdrawUnusedCreditTx,
-  configuredHmemMarketAddress,
+  configuredMarketAddress,
   connectWallet,
   ensureHanzoChain,
   explorerAddressUrl,
@@ -25,15 +26,16 @@ import {
   HANZO_RPC_URL,
   HMEM_DOMAINS,
   isHexAddress,
+  MARKET_ASSET_KINDS,
   mergeMemoryBanks,
   normalizeAddress,
   parseAiToWei,
-  readAllOnChainBanks,
+  readAllOnChainHmemAssets,
   readClaimable,
+  readCreditBalance,
   readHasAccess,
   readHasLicense,
   readIndexedMemoryBanks,
-  readMeteringBalance,
   sendTransaction,
   sha256Hex,
   shortHex,
@@ -113,13 +115,23 @@ function BankCard({
     const provider = getInjectedProvider()
     if (!provider) throw new Error('No EIP-1193 wallet detected. Connect a Web3 wallet for Hanzo L1 (chainID 36963).')
     if (!marketAddress || !account || bank.bankId === null) {
-      throw new Error('Connect a wallet and ensure HmemMarket contract address is set.')
+      throw new Error('Connect a wallet and ensure Market contract address is set.')
     }
     const tx = build(marketAddress, account, bank.bankId)
     const hash = await sendTransaction(provider, tx)
     setTxHash(hash)
     onMutated()
   }
+
+  const buyAsset = () =>
+    action.run(() =>
+      runWalletTx((market, from, bankId) => {
+        if (bank.salePriceWei === null || bank.salePriceWei <= 0n) {
+          throw new Error('This bank is not listed for 1-of-1 buyout.')
+        }
+        return buildBuyAssetTx(market, from, bankId, bank.salePriceWei)
+      }),
+    )
 
   const buyLicense = () =>
     action.run(() =>
@@ -135,7 +147,7 @@ function BankCard({
     action.run(() =>
       runWalletTx((market, from, bankId) => {
         const wei = parseAiToWei(depositAi)
-        return buildDepositMeteringCreditTx(market, from, bankId, wei)
+        return buildDepositCreditTx(market, from, bankId, wei)
       }),
     )
 
@@ -214,6 +226,11 @@ function BankCard({
       {bank.bankId !== null ? (
         <YStack gap="$2" pt="$2" borderTopWidth={1} borderColor="$borderColor">
           <XStack gap="$2" items="flex-end" flexWrap="wrap">
+            {bank.salePriceWei !== null && bank.salePriceWei > 0n ? (
+              <Act loud disabled={!canTransact || action.busy} onPress={() => void buyAsset()}>
+                {`Buy 1-of-1 (${formatAi(bank.salePriceWei)})`}
+              </Act>
+            ) : null}
             {bank.licensePriceWei !== null && bank.licensePriceWei > 0n ? (
               <Act loud disabled={!canTransact || action.busy} onPress={() => void buyLicense()}>
                 {`Buy License (${formatAi(bank.licensePriceWei)})`}
@@ -275,11 +292,14 @@ function RegisterBankForm({
 }) {
   const [contentSha256, setContentSha256] = useState('')
   const [baseModelSha256, setBaseModelSha256] = useState('')
+  const [namespace, setNamespace] = useState('public')
   const [metadataUri, setMetadataUri] = useState('')
   const [pricePerCallAi, setPricePerCallAi] = useState('0.001')
   const [licensePriceAi, setLicensePriceAi] = useState('1')
+  const [salePriceAi, setSalePriceAi] = useState('0')
   const [nodeShareBps, setNodeShareBps] = useState('1500')
   const [protocolFeeBps, setProtocolFeeBps] = useState('500')
+  const [royaltyBps, setRoyaltyBps] = useState('500')
   const [headerInfo, setHeaderInfo] = useState<HmemHeaderInfo | null>(null)
   const [fileError, setFileError] = useState<string | null>(null)
   const [txHash, setTxHash] = useState<HexString | null>(null)
@@ -296,6 +316,9 @@ function RegisterBankForm({
       const digest = await sha256Hex(buf)
       setHeaderInfo(info)
       setContentSha256(digest)
+      if (info.manifest.namespace) {
+        setNamespace(info.manifest.namespace)
+      }
       if (info.manifest.baseModelSha256 && !baseModelSha256) {
         setBaseModelSha256(info.manifest.baseModelSha256)
       }
@@ -309,16 +332,20 @@ function RegisterBankForm({
       setTxHash(null)
       const provider = getInjectedProvider()
       if (!provider) throw new Error('No EIP-1193 wallet detected for Hanzo L1 (chainID 36963).')
-      if (!marketAddress) throw new Error('Set a deployed HmemMarket contract address on Hanzo L1 first.')
+      if (!marketAddress) throw new Error('Set a deployed Market.sol contract address on Hanzo L1 first.')
       if (!account) throw new Error('Connect your Hanzo L1 wallet first.')
-      const tx = buildRegisterBankTx(marketAddress, account, {
+      const tx = buildRegisterAssetTx(marketAddress, account, {
+        assetKind: MARKET_ASSET_KINDS.hmem,
         contentSha256,
-        baseModelSha256,
+        parentSha256: baseModelSha256,
+        namespace: namespace.trim() || 'public',
         metadataUri: metadataUri.trim(),
         pricePerCallWei: parseAiToWei(pricePerCallAi),
         licensePriceWei: parseAiToWei(licensePriceAi),
+        salePriceWei: parseAiToWei(salePriceAi || '0'),
         nodeShareBps: Number.parseInt(nodeShareBps, 10),
         protocolFeeBps: Number.parseInt(protocolFeeBps, 10),
+        royaltyBps: Number.parseInt(royaltyBps || '0', 10),
       })
       const hash = await sendTransaction(provider, tx)
       setTxHash(hash)
@@ -332,7 +359,7 @@ function RegisterBankForm({
           Register New .hmem Memory Bank
         </Text>
         <Text fontSize="$2" color="$soft">
-          Validates the .hmem v1 HMEM binary header and computes SHA-256 locally with Web Crypto before submitting registerBank on Hanzo L1 (36963) in native $AI.
+          Validates the .hmem v1 HMEM binary header and computes SHA-256 locally with Web Crypto before submitting registerAsset on Hanzo L1 (36963) in native $AI.
         </Text>
       </YStack>
 
@@ -370,27 +397,32 @@ function RegisterBankForm({
         />
       </Fields>
 
-      <Field
-        label="metadataUri"
-        value={metadataUri}
-        set={setMetadataUri}
-        hint="ipfs://... or https://api.hanzo.ai/v1/memory/banks/..."
-        help="Public URI carrying domain, summary, and decontam_proof_sha256."
-      />
+      <Fields>
+        <Field label="Namespace" value={namespace} set={setNamespace} hint="science.physics or public" />
+        <Field
+          label="metadataUri"
+          value={metadataUri}
+          set={setMetadataUri}
+          hint="ipfs://... or https://api.hanzo.ai/v1/memory/banks/..."
+          help="Public URI carrying domain, summary, and decontam_proof_sha256."
+        />
+      </Fields>
 
       <Fields>
         <Field label="Price per call ($AI)" value={pricePerCallAi} set={setPricePerCallAi} hint="0.001" />
         <Field label="Full license price ($AI)" value={licensePriceAi} set={setLicensePriceAi} hint="1" />
+        <Field label="1-of-1 sale price ($AI)" value={salePriceAi} set={setSalePriceAi} hint="0" help="0 = not for 1-of-1 buyout" />
       </Fields>
 
       <Fields>
         <Field label="PoAI Node share (bps)" value={nodeShareBps} set={setNodeShareBps} hint="1500" help="1500 = 15.0%" />
         <Field label="Protocol fee (bps)" value={protocolFeeBps} set={setProtocolFeeBps} hint="500" help="500 = 5.0%" />
+        <Field label="Creator royalty (bps)" value={royaltyBps} set={setRoyaltyBps} hint="500" help="500 = 5.0%" />
       </Fields>
 
       <XStack gap="$2" items="center" flexWrap="wrap">
         <Act loud disabled={submit.busy || !account || !marketAddress} onPress={() => void register()}>
-          {submit.busy ? 'Submitting registerBank…' : 'Register Bank on Hanzo L1'}
+          {submit.busy ? 'Submitting registerAsset…' : 'Register Asset on Hanzo L1'}
         </Act>
         {!account ? (
           <Text fontSize="$1" color="$quiet">
@@ -413,7 +445,7 @@ export function MemoryPage() {
   const [params, setParams] = useSearchParams()
   const initialContract = params.get('contract')
   const [contractInput, setContractInput] = useState<string>(
-    isHexAddress(initialContract) ? normalizeAddress(initialContract) : (configuredHmemMarketAddress() ?? ''),
+    isHexAddress(initialContract) ? normalizeAddress(initialContract) : (configuredMarketAddress() ?? ''),
   )
   const marketAddress: HexAddress | null = isHexAddress(contractInput) ? normalizeAddress(contractInput) : null
 
@@ -431,7 +463,7 @@ export function MemoryPage() {
   const shelf = useRead<ShelfState>(async () => {
     const notes: string[] = []
     const [onChainRes, indexedRes] = await Promise.allSettled([
-      marketAddress ? readAllOnChainBanks(marketAddress, { timeoutMs: 8_000 }) : Promise.resolve([]),
+      marketAddress ? readAllOnChainHmemAssets(marketAddress, { timeoutMs: 8_000 }) : Promise.resolve([]),
       readIndexedMemoryBanks({ timeoutMs: 8_000 }),
     ])
 
@@ -477,7 +509,7 @@ export function MemoryPage() {
         const [access, license, balance] = await Promise.all([
           readHasAccess(marketAddress, id, account, { timeoutMs: 8_000 }).catch(() => false),
           readHasLicense(marketAddress, id, account, { timeoutMs: 8_000 }).catch(() => false),
-          readMeteringBalance(marketAddress, id, account, { timeoutMs: 8_000 }).catch(() => 0n),
+          readCreditBalance(marketAddress, id, account, { timeoutMs: 8_000 }).catch(() => 0n),
         ])
         return [b.id, { hasAccess: access, hasLicense: license, meteringBalanceWei: balance }] as const
       }),
@@ -510,7 +542,7 @@ export function MemoryPage() {
       setWithdrawTx(null)
       const provider = getInjectedProvider()
       if (!provider || !marketAddress || !account) {
-        throw new Error('Connect a Hanzo L1 wallet with an active HmemMarket contract.')
+        throw new Error('Connect a Hanzo L1 wallet with an active Market contract.')
       }
       const tx = buildWithdrawTx(marketAddress, account)
       const hash = await sendTransaction(provider, tx)
@@ -571,7 +603,7 @@ export function MemoryPage() {
     <Page
       eyebrow={`Hanzo L1 · Chain ${HANZO_CHAIN_ID} · Native $AI`}
       title="Programmable Memory Banks (.hmem)"
-      says="Composable, verifiable .hmem memory banks settled natively in $AI on Hanzo L1 via HmemMarket.sol (HIP-1489). Buy permanent licenses, fund per-call PoAI metering credit, claim creator royalties, or register a new bank."
+      says="Composable, verifiable .hmem memory banks settled natively in $AI on Hanzo L1 via unified Market.sol (HIP-1489/HIP-1480). Buy permanent licenses, acquire 1-of-1 ownership, fund per-call PoAI metering credit, claim creator royalties, or register a new asset."
       beside={
         <XStack gap="$2" flexWrap="wrap">
           <Act loud={!account} onPress={() => void onConnect()}>
@@ -600,7 +632,7 @@ export function MemoryPage() {
                 {`${formatAi(claimableWei)} ready to claim`}
               </Text>
               <Text fontSize="$2" color="$soft">
-                Pull-payment creator, contributor, or PoAI serving node balance held in HmemMarket.sol.
+                Pull-payment creator, contributor, or PoAI serving node balance held in Market.sol.
               </Text>
             </YStack>
             <Act loud disabled={claim.busy} onPress={() => void onClaimRoyalties()}>
@@ -616,10 +648,10 @@ export function MemoryPage() {
         <XStack gap="$3" items="flex-end" flexWrap="wrap">
           <Box flex={1} minW={260}>
             <Field
-              label="HmemMarket.sol Contract (Hanzo L1 · 36963)"
+              label="Market.sol Contract (Hanzo L1 · 36963)"
               value={contractInput}
               set={setContractInput}
-              hint="0x... (optional override; defaults to VITE_HMEM_MARKET_ADDRESS)"
+              hint="0x... (optional override; defaults to VITE_HANZO_MARKET_ADDRESS)"
               help={`RPC: ${HANZO_RPC_URL}`}
             />
           </Box>
@@ -672,14 +704,14 @@ export function MemoryPage() {
           </YStack>
         ) : null}
 
-        {shelf.loading && !shelf.it ? <Nothing says="Reading Hanzo L1 HmemMarket and /v1/memory/banks…" /> : null}
+        {shelf.loading && !shelf.it ? <Nothing says="Reading Hanzo L1 Market.sol and /v1/memory/banks…" /> : null}
 
         {shelf.it && !filtered.length ? (
           <Nothing
             says={
               q || domain
                 ? 'No live .hmem memory banks match the active filter.'
-                : 'No live .hmem memory banks are indexed or registered on this HmemMarket contract yet.'
+                : 'No live .hmem memory banks are indexed or registered on this Market contract yet.'
             }
           />
         ) : null}

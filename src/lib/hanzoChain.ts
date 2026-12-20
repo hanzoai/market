@@ -1,4 +1,4 @@
-// Hanzo L1 (chainID 36963, $AI) on-chain client for HmemMarket.sol (HIP-1489)
+// Hanzo L1 (chainID 36963, $AI) on-chain client for unified Market.sol (HIP-1489/HIP-1480)
 // and live Hanzo L1 indexer collections. All RPC reads/writes target
 // https://api.hanzo.ai/v1/chain/hanzo/rpc and indexer reads target
 // https://api.hanzo.ai/v1/indexer/hanzo (plus /v1/memory/banks hydration).
@@ -38,20 +38,32 @@ export const HANZO_CHAIN_PARAMS = {
   blockExplorerUrls: [HANZO_EXPLORER_URL],
 } as const
 
-/** Exact verified 4-byte selectors from HmemMarket.sol (52b15273 on hanzoai/contracts). */
-export const HMEM_SELECTORS = {
-  bankCount: '0xf879eb57',
-  bankIdAt: '0xcf7b91b0',
-  getBank: '0xc3b95b1b',
+/** Canonical keccak256 asset-kind identifiers from unified Market.sol (b0840e70 on hanzoai/contracts). */
+export const MARKET_ASSET_KINDS = {
+  hmem: '0xe60b9f47005bf2b904d261e04466310c6499da0dd9129f4798e8263a8246729c',
+  agent: '0x314c1dfbbccab41a44cf9fefc21e632eb8e01bc0346d4414114d4c3dd0e9fdf1',
+  expert: '0xb8ec7d421b0785ce77d70cd99edbd16649cbb914448ae455c965fdc044177d7b',
+  dataset: '0x64cb15b01d3638acae07043a5d3c77157b4b4c00b7a2de479ec7160340129cd0',
+  skill: '0x80474b6a593fd3a2cb62c9d382c4901f538d2c61ca78ad0359ad670bbf60728f',
+  nft: '0x7dd481eb4b63b94bb55e6b98aabb06c3b8484f82a4d656d6bca0b0cf9b446be0',
+  compute: '0x251dcf5ceb5f707f8e6c67123f7ddb2068a5ae025c235b618229d8883ebb80aa',
+} as const satisfies Record<string, HexBytes32>
+
+/** Exact verified 4-byte selectors from unified Market.sol (b0840e70 on hanzoai/contracts). */
+export const MARKET_SELECTORS = {
+  assetCount: '0xeafe7a74',
+  assetIdAt: '0x976057c1',
+  getAsset: '0xeac8f5b8',
   hasAccess: '0xced14198',
   hasLicense: '0x4b997fa2',
-  meteringBalance: '0x19b862ca',
+  creditBalance: '0x18b127fd',
   claimable: '0x402914f5',
-  registerBank: '0xec8bbb01',
+  registerAsset: '0x7f342310',
+  buyAsset: '0x110d35b8',
   purchaseLicense: '0xc8a028a8',
-  depositMeteringCredit: '0x6597c522',
+  depositCredit: '0x61f5151d',
   withdrawUnusedCredit: '0x0804da9c',
-  transferBankOwnership: '0xdd033698',
+  transferOwnership: '0x29507f73',
   withdraw: '0x3ccfd60b',
 } as const
 
@@ -72,19 +84,23 @@ export const MAX_HMEM_PAYLOAD_BYTES = 536_870_912
 
 export type QualificationStatus = 'unverified' | 'candidate_consistent' | 'qualified_verified'
 
-export interface OnChainBank {
-  bankId: bigint
-  bankIdHex: HexBytes32
+export interface OnChainAsset {
+  assetId: bigint
+  assetIdHex: HexBytes32
   creator: HexAddress
+  owner: HexAddress
+  assetKind: HexBytes32
   contentSha256: HexBytes32
-  baseModelSha256: HexBytes32
+  parentSha256: HexBytes32
   namespace: string
   metadataUri: string
   pricePerCallWei: bigint
   licensePriceWei: bigint
+  salePriceWei: bigint
   nodeShareBps: number
   protocolFeeBps: number
-  totalSettledCalls: bigint
+  royaltyBps: number
+  totalSettledUnits: bigint
 }
 
 export interface IndexedMemoryBank {
@@ -104,8 +120,10 @@ export interface IndexedMemoryBank {
   metadataUri?: string | null
   pricePerCallWei?: string | null
   licensePriceWei?: string | null
+  salePriceWei?: string | null
   nodeShareBps?: number | null
   protocolFeeBps?: number | null
+  royaltyBps?: number | null
   totalSettledCalls?: number | null
 }
 
@@ -118,6 +136,7 @@ export interface MemoryBankView {
   namespace: string
   domain: string | null
   creator: HexAddress | null
+  owner: HexAddress | null
   contentSha256: HexBytes32 | null
   baseModelSha256: HexBytes32 | null
   decontamProofSha256: HexBytes32 | null
@@ -126,20 +145,26 @@ export interface MemoryBankView {
   metadataUri: string
   pricePerCallWei: bigint | null
   licensePriceWei: bigint | null
+  salePriceWei: bigint | null
   nodeShareBps: number | null
   protocolFeeBps: number | null
+  royaltyBps: number | null
   totalSettledCalls: bigint | null
   source: 'onchain' | 'indexed' | 'both'
 }
 
-export interface RegisterBankInput {
+export interface RegisterAssetInput {
+  assetKind?: string
   contentSha256: string
-  baseModelSha256: string
+  parentSha256: string
+  namespace: string
   metadataUri: string
   pricePerCallWei: bigint
   licensePriceWei: bigint
+  salePriceWei?: bigint
   nodeShareBps: number
   protocolFeeBps: number
+  royaltyBps?: number
 }
 
 export interface WalletTxRequest {
@@ -216,8 +241,9 @@ export function normalizeBytes32(value: string): HexBytes32 {
   throw new Error(`Invalid bytes32 digest: ${value}`)
 }
 
-export function configuredHmemMarketAddress(): HexAddress | null {
-  const raw = (import.meta.env as Record<string, string | undefined> | undefined)?.VITE_HMEM_MARKET_ADDRESS
+export function configuredMarketAddress(): HexAddress | null {
+  const env = import.meta.env as Record<string, string | undefined> | undefined
+  const raw = env?.VITE_HANZO_MARKET_ADDRESS ?? env?.VITE_MARKET_ADDRESS
   if (!isHexAddress(raw)) return null
   const normalized = normalizeAddress(raw)
   return normalized === ZERO_ADDRESS ? null : normalized
@@ -329,123 +355,155 @@ export function decodeStringAt(hex: string, byteOffset: number): string {
   return new TextDecoder().decode(bytes)
 }
 
-export function decodeBankTuple(hex: string, bankId: bigint): OnChainBank {
+export function decodeAssetTuple(hex: string, assetId: bigint): OnChainAsset {
   const clean = strip0x(hex)
-  if (clean.length < 64 * 11) {
-    throw new Error('ABI response too short for HmemMarket.Bank tuple')
+  if (clean.length < 64 * 15) {
+    throw new Error('ABI response too short for Market.Asset tuple')
   }
   const tupleBaseBytes = Number(decodeUint256(hex, 0))
   const baseWord = Math.floor(tupleBaseBytes / 32)
   const creator = decodeAddress(hex, baseWord)
-  const contentSha256 = decodeBytes32(hex, baseWord + 1)
-  const baseModelSha256 = decodeBytes32(hex, baseWord + 2)
-  const namespaceRelOffset = Number(decodeUint256(hex, baseWord + 3))
-  const metadataUriRelOffset = Number(decodeUint256(hex, baseWord + 4))
-  const pricePerCallWei = decodeUint256(hex, baseWord + 5)
-  const licensePriceWei = decodeUint256(hex, baseWord + 6)
-  const nodeShareBps = Number(decodeUint256(hex, baseWord + 7))
-  const protocolFeeBps = Number(decodeUint256(hex, baseWord + 8))
-  const totalSettledCalls = decodeUint256(hex, baseWord + 9)
+  const owner = decodeAddress(hex, baseWord + 1)
+  const assetKind = decodeBytes32(hex, baseWord + 2)
+  const contentSha256 = decodeBytes32(hex, baseWord + 3)
+  const parentSha256 = decodeBytes32(hex, baseWord + 4)
+  const namespaceRelOffset = Number(decodeUint256(hex, baseWord + 5))
+  const metadataUriRelOffset = Number(decodeUint256(hex, baseWord + 6))
+  const pricePerCallWei = decodeUint256(hex, baseWord + 7)
+  const licensePriceWei = decodeUint256(hex, baseWord + 8)
+  const salePriceWei = decodeUint256(hex, baseWord + 9)
+  const nodeShareBps = Number(decodeUint256(hex, baseWord + 10))
+  const protocolFeeBps = Number(decodeUint256(hex, baseWord + 11))
+  const royaltyBps = Number(decodeUint256(hex, baseWord + 12))
+  const totalSettledUnits = decodeUint256(hex, baseWord + 13)
   const namespace = decodeStringAt(hex, tupleBaseBytes + namespaceRelOffset)
   const metadataUri = decodeStringAt(hex, tupleBaseBytes + metadataUriRelOffset)
   return {
-    bankId,
-    bankIdHex: `0x${encodeUint256(bankId)}`,
+    assetId,
+    assetIdHex: `0x${encodeUint256(assetId)}`,
     creator,
+    owner,
+    assetKind,
     contentSha256,
-    baseModelSha256,
+    parentSha256,
     namespace,
     metadataUri,
     pricePerCallWei,
     licensePriceWei,
+    salePriceWei,
     nodeShareBps,
     protocolFeeBps,
-    totalSettledCalls,
+    royaltyBps,
+    totalSettledUnits,
   }
 }
 
 // ---------------------------------------------------------------------------
-// HmemMarket.sol calldata encoders
+// Unified Market.sol calldata encoders
 // ---------------------------------------------------------------------------
 
-export function encodeBankCountCall(): HexString {
-  return HMEM_SELECTORS.bankCount
+export function encodeAssetCountCall(): HexString {
+  return MARKET_SELECTORS.assetCount
 }
 
-export function encodeBankIdAtCall(index: bigint | number): HexString {
-  return `${HMEM_SELECTORS.bankIdAt}${encodeUint256(index)}` as HexString
+export function encodeAssetIdAtCall(index: bigint | number): HexString {
+  return `${MARKET_SELECTORS.assetIdAt}${encodeUint256(index)}` as HexString
 }
 
-export function encodeGetBankCall(bankId: bigint | string): HexString {
-  return `${HMEM_SELECTORS.getBank}${encodeUint256(bankId)}` as HexString
+export function encodeGetAssetCall(assetId: bigint | string): HexString {
+  return `${MARKET_SELECTORS.getAsset}${encodeUint256(assetId)}` as HexString
 }
 
-export function encodeHasAccessCall(bankId: bigint | string, user: string): HexString {
-  return `${HMEM_SELECTORS.hasAccess}${encodeUint256(bankId)}${encodeAddress(user)}` as HexString
+export function encodeHasAccessCall(assetId: bigint | string, user: string): HexString {
+  return `${MARKET_SELECTORS.hasAccess}${encodeUint256(assetId)}${encodeAddress(user)}` as HexString
 }
 
-export function encodeHasLicenseCall(bankId: bigint | string, user: string): HexString {
-  return `${HMEM_SELECTORS.hasLicense}${encodeUint256(bankId)}${encodeAddress(user)}` as HexString
+export function encodeHasLicenseCall(assetId: bigint | string, user: string): HexString {
+  return `${MARKET_SELECTORS.hasLicense}${encodeUint256(assetId)}${encodeAddress(user)}` as HexString
 }
 
-export function encodeMeteringBalanceCall(bankId: bigint | string, user: string): HexString {
-  return `${HMEM_SELECTORS.meteringBalance}${encodeUint256(bankId)}${encodeAddress(user)}` as HexString
+export function encodeCreditBalanceCall(assetId: bigint | string, user: string): HexString {
+  return `${MARKET_SELECTORS.creditBalance}${encodeUint256(assetId)}${encodeAddress(user)}` as HexString
 }
 
 export function encodeClaimableCall(account: string): HexString {
-  return `${HMEM_SELECTORS.claimable}${encodeAddress(account)}` as HexString
+  return `${MARKET_SELECTORS.claimable}${encodeAddress(account)}` as HexString
 }
 
-export function encodeRegisterBankCall(input: RegisterBankInput): HexString {
+export function encodeRegisterAssetCall(input: RegisterAssetInput): HexString {
+  const assetKind = normalizeBytes32(input.assetKind ?? MARKET_ASSET_KINDS.hmem)
   const content = normalizeBytes32(input.contentSha256)
-  const baseModel = normalizeBytes32(input.baseModelSha256)
-  if (content === ZERO_BYTES32 || baseModel === ZERO_BYTES32) {
-    throw new Error('contentSha256 and baseModelSha256 must be non-zero')
+  const parent = normalizeBytes32(input.parentSha256)
+  const salePriceWei = input.salePriceWei ?? 0n
+  const royaltyBps = input.royaltyBps ?? 0
+  if (assetKind === ZERO_BYTES32) {
+    throw new Error('assetKind must be non-zero')
+  }
+  if (content === ZERO_BYTES32) {
+    throw new Error('contentSha256 must be non-zero')
+  }
+  if (assetKind === MARKET_ASSET_KINDS.hmem && parent === ZERO_BYTES32) {
+    throw new Error('parentSha256 (baseModelSha256) must be non-zero for .hmem assets')
   }
   if (
     !Number.isInteger(input.nodeShareBps) ||
     !Number.isInteger(input.protocolFeeBps) ||
+    !Number.isInteger(royaltyBps) ||
     input.nodeShareBps < 0 ||
     input.protocolFeeBps < 0 ||
-    input.nodeShareBps + input.protocolFeeBps > BPS_DENOMINATOR
+    royaltyBps < 0 ||
+    input.nodeShareBps + input.protocolFeeBps > BPS_DENOMINATOR ||
+    royaltyBps + input.protocolFeeBps > BPS_DENOMINATOR
   ) {
-    throw new Error(`nodeShareBps + protocolFeeBps must be between 0 and ${BPS_DENOMINATOR}`)
+    throw new Error(`BPS totals must be between 0 and ${BPS_DENOMINATOR}`)
   }
-  const dynamicOffset = 7 * 32
+  const nsEncoded = encodeString(input.namespace)
+  const uriEncoded = encodeString(input.metadataUri)
+  const namespaceOffset = 11 * 32
+  const metadataUriOffset = namespaceOffset + nsEncoded.length / 2
   return (
-    HMEM_SELECTORS.registerBank +
+    MARKET_SELECTORS.registerAsset +
+    encodeBytes32(assetKind) +
     encodeBytes32(content) +
-    encodeBytes32(baseModel) +
-    encodeUint256(dynamicOffset) +
+    encodeBytes32(parent) +
+    encodeUint256(namespaceOffset) +
+    encodeUint256(metadataUriOffset) +
     encodeUint256(input.pricePerCallWei) +
     encodeUint256(input.licensePriceWei) +
+    encodeUint256(salePriceWei) +
     encodeUint256(input.nodeShareBps) +
     encodeUint256(input.protocolFeeBps) +
-    encodeString(input.metadataUri)
+    encodeUint256(royaltyBps) +
+    nsEncoded +
+    uriEncoded
   ) as HexString
 }
 
-export function encodePurchaseLicenseCall(bankId: bigint | string): HexString {
-  return `${HMEM_SELECTORS.purchaseLicense}${encodeUint256(bankId)}` as HexString
+export function encodeBuyAssetCall(assetId: bigint | string): HexString {
+  return `${MARKET_SELECTORS.buyAsset}${encodeUint256(assetId)}` as HexString
 }
 
-export function encodeDepositMeteringCreditCall(bankId: bigint | string): HexString {
-  return `${HMEM_SELECTORS.depositMeteringCredit}${encodeUint256(bankId)}` as HexString
+export function encodePurchaseLicenseCall(assetId: bigint | string): HexString {
+  return `${MARKET_SELECTORS.purchaseLicense}${encodeUint256(assetId)}` as HexString
 }
 
-export function encodeWithdrawUnusedCreditCall(bankId: bigint | string, amountWei: bigint): HexString {
+export function encodeDepositCreditCall(assetId: bigint | string): HexString {
+  return `${MARKET_SELECTORS.depositCredit}${encodeUint256(assetId)}` as HexString
+}
+
+export function encodeWithdrawUnusedCreditCall(assetId: bigint | string, amountWei: bigint): HexString {
   if (amountWei <= 0n) throw new Error('Withdrawal amount must be greater than zero')
-  return `${HMEM_SELECTORS.withdrawUnusedCredit}${encodeUint256(bankId)}${encodeUint256(amountWei)}` as HexString
+  return `${MARKET_SELECTORS.withdrawUnusedCredit}${encodeUint256(assetId)}${encodeUint256(amountWei)}` as HexString
 }
 
-export function encodeTransferBankOwnershipCall(bankId: bigint | string, newOwner: string): HexString {
+export function encodeTransferOwnershipCall(assetId: bigint | string, newOwner: string): HexString {
   const target = normalizeAddress(newOwner)
   if (target === ZERO_ADDRESS) throw new Error('newOwner cannot be the zero address')
-  return `${HMEM_SELECTORS.transferBankOwnership}${encodeUint256(bankId)}${encodeAddress(target)}` as HexString
+  return `${MARKET_SELECTORS.transferOwnership}${encodeUint256(assetId)}${encodeAddress(target)}` as HexString
 }
 
 export function encodeWithdrawCall(): HexString {
-  return HMEM_SELECTORS.withdraw
+  return MARKET_SELECTORS.withdraw
 }
 
 // ---------------------------------------------------------------------------
@@ -606,34 +664,34 @@ export async function ethCall(to: string, data: HexString, opts: RpcOptions = {}
   return body.result as HexString
 }
 
-export async function readBankCount(marketAddress: string, opts?: RpcOptions): Promise<bigint> {
-  const res = await ethCall(marketAddress, encodeBankCountCall(), opts)
+export async function readAssetCount(marketAddress: string, opts?: RpcOptions): Promise<bigint> {
+  const res = await ethCall(marketAddress, encodeAssetCountCall(), opts)
   return decodeUint256(res, 0)
 }
 
-export async function readBankIdAt(marketAddress: string, index: bigint | number, opts?: RpcOptions): Promise<bigint> {
-  const res = await ethCall(marketAddress, encodeBankIdAtCall(index), opts)
+export async function readAssetIdAt(marketAddress: string, index: bigint | number, opts?: RpcOptions): Promise<bigint> {
+  const res = await ethCall(marketAddress, encodeAssetIdAtCall(index), opts)
   return decodeUint256(res, 0)
 }
 
-export async function readBank(marketAddress: string, bankId: bigint | string, opts?: RpcOptions): Promise<OnChainBank> {
-  const id = toBigIntUint(bankId)
-  const res = await ethCall(marketAddress, encodeGetBankCall(id), opts)
-  return decodeBankTuple(res, id)
+export async function readAsset(marketAddress: string, assetId: bigint | string, opts?: RpcOptions): Promise<OnChainAsset> {
+  const id = toBigIntUint(assetId)
+  const res = await ethCall(marketAddress, encodeGetAssetCall(id), opts)
+  return decodeAssetTuple(res, id)
 }
 
-export async function readHasAccess(marketAddress: string, bankId: bigint | string, user: string, opts?: RpcOptions): Promise<boolean> {
-  const res = await ethCall(marketAddress, encodeHasAccessCall(bankId, user), opts)
+export async function readHasAccess(marketAddress: string, assetId: bigint | string, user: string, opts?: RpcOptions): Promise<boolean> {
+  const res = await ethCall(marketAddress, encodeHasAccessCall(assetId, user), opts)
   return decodeBool(res, 0)
 }
 
-export async function readHasLicense(marketAddress: string, bankId: bigint | string, user: string, opts?: RpcOptions): Promise<boolean> {
-  const res = await ethCall(marketAddress, encodeHasLicenseCall(bankId, user), opts)
+export async function readHasLicense(marketAddress: string, assetId: bigint | string, user: string, opts?: RpcOptions): Promise<boolean> {
+  const res = await ethCall(marketAddress, encodeHasLicenseCall(assetId, user), opts)
   return decodeBool(res, 0)
 }
 
-export async function readMeteringBalance(marketAddress: string, bankId: bigint | string, user: string, opts?: RpcOptions): Promise<bigint> {
-  const res = await ethCall(marketAddress, encodeMeteringBalanceCall(bankId, user), opts)
+export async function readCreditBalance(marketAddress: string, assetId: bigint | string, user: string, opts?: RpcOptions): Promise<bigint> {
+  const res = await ethCall(marketAddress, encodeCreditBalanceCall(assetId, user), opts)
   return decodeUint256(res, 0)
 }
 
@@ -642,13 +700,23 @@ export async function readClaimable(marketAddress: string, account: string, opts
   return decodeUint256(res, 0)
 }
 
-export async function readAllOnChainBanks(marketAddress: string, opts?: RpcOptions & { limit?: number }): Promise<OnChainBank[]> {
-  const count = await readBankCount(marketAddress, opts)
+export async function readAllOnChainAssets(
+  marketAddress: string,
+  opts?: RpcOptions & { limit?: number; assetKind?: HexBytes32 },
+): Promise<OnChainAsset[]> {
+  const count = await readAssetCount(marketAddress, opts)
   const max = Math.min(Number(count), opts?.limit ?? 100)
   if (max <= 0) return []
-  const ids = await Promise.all(Array.from({ length: max }, (_, i) => readBankIdAt(marketAddress, i, opts)))
-  const banks = await Promise.all(ids.map((id) => readBank(marketAddress, id, opts)))
-  return banks.filter((b) => b.creator !== ZERO_ADDRESS)
+  const ids = await Promise.all(Array.from({ length: max }, (_, i) => readAssetIdAt(marketAddress, i, opts)))
+  const assets = await Promise.all(ids.map((id) => readAsset(marketAddress, id, opts)))
+  return assets.filter((a) => a.creator !== ZERO_ADDRESS && (!opts?.assetKind || a.assetKind === opts.assetKind))
+}
+
+export async function readAllOnChainHmemAssets(
+  marketAddress: string,
+  opts?: RpcOptions & { limit?: number },
+): Promise<OnChainAsset[]> {
+  return readAllOnChainAssets(marketAddress, { ...opts, assetKind: MARKET_ASSET_KINDS.hmem })
 }
 
 // ---------------------------------------------------------------------------
@@ -755,9 +823,11 @@ export async function readIndexedMemoryBanks(
         metadataUri: typeof r.metadata_uri === 'string' ? r.metadata_uri : typeof r.metadataUri === 'string' ? r.metadataUri : null,
         pricePerCallWei: scalarString(r.price_per_call_wei) ?? scalarString(r.pricePerCallWei),
         licensePriceWei: scalarString(r.license_price_wei) ?? scalarString(r.licensePriceWei),
+        salePriceWei: scalarString(r.sale_price_wei) ?? scalarString(r.salePriceWei),
         nodeShareBps: typeof r.node_share_bps === 'number' ? r.node_share_bps : typeof r.nodeShareBps === 'number' ? r.nodeShareBps : null,
         protocolFeeBps:
           typeof r.protocol_fee_bps === 'number' ? r.protocol_fee_bps : typeof r.protocolFeeBps === 'number' ? r.protocolFeeBps : null,
+        royaltyBps: typeof r.royalty_bps === 'number' ? r.royalty_bps : typeof r.royaltyBps === 'number' ? r.royaltyBps : null,
         totalSettledCalls:
           typeof r.total_settled_calls === 'number'
             ? r.total_settled_calls
@@ -769,7 +839,7 @@ export async function readIndexedMemoryBanks(
     .filter((b) => b.id.length > 0 || Boolean(b.contentSha256))
 }
 
-export function mergeMemoryBanks(onChain: readonly OnChainBank[], indexed: readonly IndexedMemoryBank[]): MemoryBankView[] {
+export function mergeMemoryBanks(onChain: readonly OnChainAsset[], indexed: readonly IndexedMemoryBank[]): MemoryBankView[] {
   const byContent = new Map<string, IndexedMemoryBank>()
   const byBankId = new Map<string, IndexedMemoryBank>()
   const matched = new Set<IndexedMemoryBank>()
@@ -784,28 +854,31 @@ export function mergeMemoryBanks(onChain: readonly OnChainBank[], indexed: reado
   const out: MemoryBankView[] = []
 
   for (const chain of onChain) {
-    const meta = byBankId.get(chain.bankId.toString()) ?? byContent.get(chain.contentSha256)
+    const meta = byBankId.get(chain.assetId.toString()) ?? byContent.get(chain.contentSha256)
     if (meta) matched.add(meta)
     out.push({
-      id: meta?.id || chain.bankIdHex,
-      bankId: chain.bankId,
-      bankIdHex: chain.bankIdHex,
-      title: meta?.title || chain.namespace || `Memory Bank ${shortHex(chain.bankIdHex, 6, 4)}`,
+      id: meta?.id || chain.assetIdHex,
+      bankId: chain.assetId,
+      bankIdHex: chain.assetIdHex,
+      title: meta?.title || chain.namespace || `Memory Bank ${shortHex(chain.assetIdHex, 6, 4)}`,
       summary: meta?.summary || chain.metadataUri || 'On-chain .hmem memory bank settled in $AI on Hanzo L1.',
       namespace: chain.namespace || meta?.namespace || 'public',
       domain: meta?.domain ?? null,
       creator: chain.creator,
+      owner: chain.owner,
       contentSha256: chain.contentSha256,
-      baseModelSha256: chain.baseModelSha256,
+      baseModelSha256: chain.parentSha256,
       decontamProofSha256: safeBytes32(meta?.decontamProofSha256),
       qualificationStatus: meta?.qualificationStatus ?? 'unverified',
       licensePartition: meta?.licensePartition ?? null,
       metadataUri: chain.metadataUri || meta?.metadataUri || '',
       pricePerCallWei: chain.pricePerCallWei,
       licensePriceWei: chain.licensePriceWei,
+      salePriceWei: chain.salePriceWei,
       nodeShareBps: chain.nodeShareBps,
       protocolFeeBps: chain.protocolFeeBps,
-      totalSettledCalls: chain.totalSettledCalls,
+      royaltyBps: chain.royaltyBps,
+      totalSettledCalls: chain.totalSettledUnits,
       source: meta ? 'both' : 'onchain',
     })
   }
@@ -813,6 +886,7 @@ export function mergeMemoryBanks(onChain: readonly OnChainBank[], indexed: reado
   for (const meta of indexed) {
     if (matched.has(meta)) continue
     const parsedId = safeBigInt(meta.bankId)
+    const creator = safeAddress(meta.creator)
     out.push({
       id: meta.id || safeBytes32(meta.contentSha256) || 'unknown',
       bankId: parsedId,
@@ -821,7 +895,8 @@ export function mergeMemoryBanks(onChain: readonly OnChainBank[], indexed: reado
       summary: meta.summary || 'Indexed .hmem memory bank on Hanzo.',
       namespace: meta.namespace || 'public',
       domain: meta.domain ?? null,
-      creator: safeAddress(meta.creator),
+      creator,
+      owner: creator,
       contentSha256: safeBytes32(meta.contentSha256),
       baseModelSha256: safeBytes32(meta.baseModelSha256),
       decontamProofSha256: safeBytes32(meta.decontamProofSha256),
@@ -830,8 +905,10 @@ export function mergeMemoryBanks(onChain: readonly OnChainBank[], indexed: reado
       metadataUri: meta.metadataUri ?? '',
       pricePerCallWei: safeBigInt(meta.pricePerCallWei),
       licensePriceWei: safeBigInt(meta.licensePriceWei),
+      salePriceWei: safeBigInt(meta.salePriceWei),
       nodeShareBps: meta.nodeShareBps ?? null,
       protocolFeeBps: meta.protocolFeeBps ?? null,
+      royaltyBps: meta.royaltyBps ?? null,
       totalSettledCalls: meta.totalSettledCalls !== null && meta.totalSettledCalls !== undefined ? BigInt(meta.totalSettledCalls) : null,
       source: 'indexed',
     })
@@ -907,12 +984,28 @@ function toHexQuantity(wei: bigint): HexString {
   return `0x${wei.toString(16)}`
 }
 
-export function buildRegisterBankTx(marketAddress: string, from: string, input: RegisterBankInput): WalletTxRequest {
+export function buildRegisterAssetTx(marketAddress: string, from: string, input: RegisterAssetInput): WalletTxRequest {
   return {
     to: normalizeAddress(marketAddress),
     from: normalizeAddress(from),
-    data: encodeRegisterBankCall(input),
+    data: encodeRegisterAssetCall(input),
     value: '0x0',
+    chainId: HANZO_CHAIN_ID_HEX,
+  }
+}
+
+export function buildBuyAssetTx(
+  marketAddress: string,
+  from: string,
+  assetId: bigint | string,
+  salePriceWei: bigint,
+): WalletTxRequest {
+  if (salePriceWei <= 0n) throw new Error('Sale price must be greater than zero')
+  return {
+    to: normalizeAddress(marketAddress),
+    from: normalizeAddress(from),
+    data: encodeBuyAssetCall(assetId),
+    value: toHexQuantity(salePriceWei),
     chainId: HANZO_CHAIN_ID_HEX,
   }
 }
@@ -920,29 +1013,29 @@ export function buildRegisterBankTx(marketAddress: string, from: string, input: 
 export function buildPurchaseLicenseTx(
   marketAddress: string,
   from: string,
-  bankId: bigint | string,
+  assetId: bigint | string,
   licensePriceWei: bigint,
 ): WalletTxRequest {
   return {
     to: normalizeAddress(marketAddress),
     from: normalizeAddress(from),
-    data: encodePurchaseLicenseCall(bankId),
+    data: encodePurchaseLicenseCall(assetId),
     value: toHexQuantity(licensePriceWei),
     chainId: HANZO_CHAIN_ID_HEX,
   }
 }
 
-export function buildDepositMeteringCreditTx(
+export function buildDepositCreditTx(
   marketAddress: string,
   from: string,
-  bankId: bigint | string,
+  assetId: bigint | string,
   amountWei: bigint,
 ): WalletTxRequest {
   if (amountWei <= 0n) throw new Error('Deposit amount must be greater than zero')
   return {
     to: normalizeAddress(marketAddress),
     from: normalizeAddress(from),
-    data: encodeDepositMeteringCreditCall(bankId),
+    data: encodeDepositCreditCall(assetId),
     value: toHexQuantity(amountWei),
     chainId: HANZO_CHAIN_ID_HEX,
   }
@@ -951,28 +1044,28 @@ export function buildDepositMeteringCreditTx(
 export function buildWithdrawUnusedCreditTx(
   marketAddress: string,
   from: string,
-  bankId: bigint | string,
+  assetId: bigint | string,
   amountWei: bigint,
 ): WalletTxRequest {
   return {
     to: normalizeAddress(marketAddress),
     from: normalizeAddress(from),
-    data: encodeWithdrawUnusedCreditCall(bankId, amountWei),
+    data: encodeWithdrawUnusedCreditCall(assetId, amountWei),
     value: '0x0',
     chainId: HANZO_CHAIN_ID_HEX,
   }
 }
 
-export function buildTransferBankOwnershipTx(
+export function buildTransferOwnershipTx(
   marketAddress: string,
   from: string,
-  bankId: bigint | string,
+  assetId: bigint | string,
   newOwner: string,
 ): WalletTxRequest {
   return {
     to: normalizeAddress(marketAddress),
     from: normalizeAddress(from),
-    data: encodeTransferBankOwnershipCall(bankId, newOwner),
+    data: encodeTransferOwnershipCall(assetId, newOwner),
     value: '0x0',
     chainId: HANZO_CHAIN_ID_HEX,
   }
