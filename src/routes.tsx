@@ -3,6 +3,7 @@ import { createBrowserRouter } from 'react-router'
 import { Callback } from '~/callback'
 import { Browse } from '~/pages/browse'
 import { Checkout } from '~/pages/checkout'
+import { CollectionsPage } from '~/pages/collections'
 import { Earnings } from '~/pages/earnings'
 import { Experts } from '~/pages/experts'
 import { AppPage, ListingPage, McpPage, PersonaPage, SkillPage, TemplatePage } from '~/pages/item'
@@ -10,6 +11,7 @@ import { JobPage, Jobs } from '~/pages/jobs'
 import { Join } from '~/pages/join'
 import { Login } from '~/login'
 import { ListingForm, Listings } from '~/pages/listings'
+import { MemoryPage } from '~/pages/memory'
 import { Missing } from '~/pages/missing'
 import { Setup } from '~/pages/setup'
 import { Root } from '~/root'
@@ -23,6 +25,9 @@ export const routes = [
       { path: '/experts', element: <Experts /> },
       { path: '/experts/join', element: <Join /> },
       { path: '/experts/:id', element: <ListingPage /> },
+      { path: '/memory', element: <MemoryPage /> },
+      { path: '/collections', element: <CollectionsPage /> },
+      { path: '/collections/:slug', element: <CollectionsPage /> },
       { path: '/personas', element: <Browse kind="persona" /> },
       { path: '/capabilities', element: <Browse kind="capability" /> },
       { path: '/apps', element: <Browse kind="app" /> },
