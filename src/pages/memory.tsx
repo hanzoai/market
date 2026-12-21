@@ -603,7 +603,7 @@ export function MemoryPage() {
     <Page
       eyebrow={`Hanzo L1 · Chain ${HANZO_CHAIN_ID} · Native $AI`}
       title="Programmable Memory Banks (.hmem)"
-      says="Composable, verifiable .hmem memory banks settled natively in $AI on Hanzo L1 via unified Market.sol (HIP-1489/HIP-1480). Buy permanent licenses, acquire 1-of-1 ownership, fund per-call PoAI metering credit, claim creator royalties, or register a new asset."
+      says="Composable, verifiable Hierarchical Memory (HMEM) .hmem banks settled natively in $AI on Hanzo L1 via unified Market.sol (HIP-1489/HIP-1480). Buy permanent licenses, acquire 1-of-1 ownership, fund per-call PoAI metering credit, claim creator royalties, or register a new asset."
       beside={
         <XStack gap="$2" flexWrap="wrap">
           <Act loud={!account} onPress={() => void onConnect()}>
